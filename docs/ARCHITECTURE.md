@@ -97,10 +97,29 @@ After Round 1 and conditional Round 2 complete, candidates are ranked strictly i
 ### Deterministic Fault Mutator (`src/sandbox/mutator.mjs`)
 For live demonstrations (`POST /api/sandbox/mutate` and `flashpoint mutate`), `mutateCode` scans for deterministic semantic patterns (e.g., `===` -> `!==`, `>=` -> `>`, `<=` -> `<`, lock cleanup deletion, `Math.max` clamp removal) and returns `{ mutated, mutatedCode, description, lineNumber, diff }` computed via pure-JS LCS line diff (`src/sandbox/diff.mjs`).
 
+### Offline Custom AST Fault-Repair Synthesizer (`src/sandbox/synthesizer.mjs`)
+When a developer submits custom `buggyCode` + `baselineTests` (via the Workbench `Custom module & test` starter, `flashpoint ci <target> <test>`, or MCP `flashpoint_cegis_fix`) in `replay` mode without `FIREWORKS_API_KEY`, `generateHeuristicRepairs` and `synthesizeOfflineCandidates` generate candidate single-line AST/operator repairs (guard bypass removals, `// [fault]` / `finally` cleanup restorations, boundary operators `>` <-> `>=` and `<` <-> `<=`, equality inversions, off-by-one increments, `Math.min`/`Math.max` clamps, and `Math.max(0, dt)` timestamp guards) and evaluate up to 16 candidates in parallel batches of 4 inside `verifier.runBaseline` to synthesize verified local candidates cleanly.
+
 ---
 
-## 4. OpenAI `/v1` Verification Gateway & SSE Protocol
+## 4. Dual-Protocol Verification Gateways, Native MCP Server & CI Attestations
 
-Flashpoint exposes two interfaces over the same `runSpeculativeRace` engine (`src/server.mjs`):
-- **Workbench SSE (`POST /api/race`)**: Streams granular `route`, `baseline`, `token`, `lane_verified`, `cegis_repair`, and `complete` events to the browser UI.
-- **OpenAI Verification Gateway (`GET /v1/models`, `POST /v1/chat/completions`)**: Allows any OpenAI-compatible client to select `flashpoint/cegis-ultrafast` or `flashpoint/nexus-auto`, receive standard JSON or `chat.completion.chunk` SSE responses, and audit verification proof via `x-flashpoint-*` headers.
+Flashpoint exposes four verification interfaces over the same `runSpeculativeRace` engine (`src/server.mjs`, `src/mcp/server.mjs`, `bin/flashpoint.mjs`):
+
+- **Workbench & Fleet Benchmark SSE (`POST /api/race`, `POST /api/benchmark`)**:
+  - `POST /api/race` streams granular `route`, `baseline`, `token`, `lane_verified`, `cegis_repair`, and `complete` events (including `attestation`) to the browser UI.
+  - `POST /api/benchmark` runs a live 5-incident fleet sweep (`suite_start`, `scenario_start`, `scenario_complete`, `suite_complete`) powering the Workbench **5-incident suite & ROI** simulator.
+- **Dual-Protocol `/v1` Verification Gateways (`GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/messages`)**:
+  - Allows any OpenAI-compatible client (`/v1/chat/completions`) or Anthropic Messages client (`/v1/messages`, JSON + SSE `message_start`/`content_block_start`/`content_block_delta`/`content_block_stop`/`message_delta`/`message_stop`) to select `flashpoint/cegis-ultrafast` or `flashpoint/nexus-auto` and audit verification proof via `x-flashpoint-*` headers including `x-flashpoint-attestation-sha256`.
+- **Native MCP Server (`./bin/flashpoint.mjs mcp`, `src/mcp/server.mjs`)**:
+  - Speaks JSON-RPC 2.0 Model Context Protocol (`2024-11-05`) over clean stdio (newline-delimited and `Content-Length` framing) exposing 4 tools: `flashpoint_cegis_fix`, `flashpoint_verify_sandbox`, `flashpoint_mutate_fault`, and `flashpoint_nexus_route`.
+  - Integrates with Fireworks Nexus CLI (`curl -fsSL https://nexus.fireworks.ai/install.sh | bash`) and Claude Code (`claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp`).
+- **SHA-256 Attestation Receipts (`src/nexus/attestation.mjs`, `flashpoint ci --attest`)**:
+  - Generates canonical SHA-256 digests (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`) and `attestationId` (`fp_att_<16 hex>`), writable to disk via `./bin/flashpoint.mjs ci [scenarioId | <targetFile> <testFile>] --attest receipt.json` or downloadable from the Workbench UI.
+
+---
+
+## 5. Public Repositories
+
+- Primary Mirror: `https://www.smolkin.org/git/gemini-scratch.git`
+- Project Showcase Mirror: `https://www.smolkin.org/git/flashpoint.git`

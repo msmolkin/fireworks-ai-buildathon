@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { MODELS } from "../src/contracts.mjs";
 
 const VALID_MODES = new Set(["open-weight", "nexus-auto"]);
-const VALID_HARNESSES = new Set(["claude", "codex", "opencode", "all"]);
+const VALID_HARNESSES = new Set(["claude", "codex", "opencode", "mcp", "all"]);
 
 function printHelp() {
   const helpText = `Flashpoint — Sub-2-Second 2-Round CEGIS Incident Patch Racer & Fireworks Nexus CLI
@@ -33,14 +34,22 @@ Commands:
       Inject a deterministic single-line semantic fault for live demo/testing.
       Pass --write to overwrite <targetFile> with the mutated source.
 
-  nexus-config [--harness claude|codex|opencode|all] [--mode open-weight|nexus-auto] [--json]
-      Print ready-to-run Fireworks Nexus CLI commands and coding-agent configs.
+  ci [scenarioId | <targetFile> <testFile>] [--mode open-weight|nexus-auto] [--replay] [--attest <filePath>] [--json]
+      Run the 2-round CEGIS verification gate on a scenario or local module + test suite.
+      Exits 0 only if the winning candidate passes 100% of TAP tests; optionally writes a SHA-256 attestation receipt.
+
+  mcp
+      Start the native Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
+
+  nexus-config [--harness claude|codex|opencode|mcp|all] [--mode open-weight|nexus-auto] [--json]
+      Print ready-to-run Fireworks Nexus CLI commands, MCP setup, and coding-agent configs.
 
 Options:
   --mode <open-weight|nexus-auto>   Routing track (default: open-weight)
   --replay                          Force recorded benchmark replay pacing (still runs real TAP tests)
   --write                           Write winning patch or mutation to target file
-  --harness <name>                  Filter nexus-config output (claude|codex|opencode|all)
+  --attest <filePath>               Write SHA-256 verification attestation JSON receipt (for ci)
+  --harness <name>                  Filter nexus-config output (claude|codex|opencode|mcp|all)
   --json                            Emit machine-readable JSON output
 
 Environment:
@@ -57,6 +66,7 @@ function parseCliArgs(argv) {
   const flags = {
     mode: "open-weight",
     harness: "all",
+    attest: "",
     replay: false,
     write: false,
     json: false,
@@ -73,6 +83,19 @@ function parseCliArgs(argv) {
       flags.write = true;
     } else if (arg === "--json") {
       flags.json = true;
+    } else if (arg === "--attest") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --attest <filePath>");
+      }
+      flags.attest = next;
+      i += 1;
+    } else if (arg.startsWith("--attest=")) {
+      const val = arg.slice("--attest=".length);
+      if (!val) {
+        throw new Error("Missing value for --attest=<filePath>");
+      }
+      flags.attest = val;
     } else if (arg === "--mode") {
       const next = argv[i + 1];
       if (!next || next.startsWith("--")) {
@@ -85,7 +108,7 @@ function parseCliArgs(argv) {
     } else if (arg === "--harness") {
       const next = argv[i + 1];
       if (!next || next.startsWith("--")) {
-        throw new Error("Missing value for --harness (expected claude, codex, opencode, or all)");
+        throw new Error("Missing value for --harness (expected claude, codex, opencode, mcp, or all)");
       }
       flags.harness = next;
       i += 1;
@@ -102,7 +125,7 @@ function parseCliArgs(argv) {
     throw new Error(`Invalid --mode "${flags.mode}". Expected "open-weight" or "nexus-auto".`);
   }
   if (!VALID_HARNESSES.has(flags.harness)) {
-    throw new Error(`Invalid --harness "${flags.harness}". Expected claude, codex, opencode, or all.`);
+    throw new Error(`Invalid --harness "${flags.harness}". Expected claude, codex, opencode, mcp, or all.`);
   }
 
   return { positionals, flags };
@@ -361,6 +384,88 @@ async function handleRace(positionals, flags) {
   }
 }
 
+function sha256Hex(value) {
+  return crypto
+    .createHash("sha256")
+    .update(String(value ?? ""), "utf8")
+    .digest("hex");
+}
+
+function buildAttestationReceipt({
+  scenarioId = "custom",
+  routingMode = "open-weight",
+  executionMode = "replay",
+  buggyCode = "",
+  baselineTests = "",
+  result = {}
+}) {
+  if (result?.attestation?.digests?.bundleSha256) {
+    return result.attestation;
+  }
+
+  const winner = result?.winner || null;
+  const cegisRoundsUsed = result?.cegisRoundsUsed ?? 1;
+  const counterexamplesCaught = result?.counterexamplesCaught ?? 0;
+  const verifiedPatch = winner?.patchedCode || winner?.repairedCode || "";
+
+  const buggyCodeSha256 = sha256Hex(buggyCode);
+  const baselineTestsSha256 = sha256Hex(baselineTests);
+  const verifiedPatchSha256 = sha256Hex(verifiedPatch);
+  const winnerSummary = {
+    strategy: winner?.strategy || null,
+    modelId: winner?.modelId || null,
+    apiModel: winner?.apiModel || null,
+    testsPassed: winner?.totalTestsPassed ?? 0,
+    testsRun: winner?.totalTestsRun ?? 0
+  };
+  const verified = Boolean(winner?.passedAll);
+
+  const canonicalBundle = JSON.stringify({
+    schemaVersion: "1.0",
+    scenarioId,
+    routingMode,
+    executionMode,
+    cegisRoundsUsed,
+    counterexamplesCaught,
+    verified,
+    winner: winnerSummary,
+    digests: {
+      buggyCodeSha256,
+      baselineTestsSha256,
+      verifiedPatchSha256
+    }
+  });
+  const bundleSha256 = sha256Hex(canonicalBundle);
+
+  return {
+    schemaVersion: "1.0",
+    attestationId: `fp_att_${bundleSha256.slice(0, 16)}`,
+    timestamp: new Date().toISOString(),
+    scenarioId,
+    routingMode,
+    executionMode,
+    cegisRoundsUsed,
+    counterexamplesCaught,
+    verified,
+    winner: winnerSummary,
+    digests: {
+      buggyCodeSha256,
+      baselineTestsSha256,
+      verifiedPatchSha256,
+      bundleSha256
+    },
+    metrics: result?.summaryMetrics || {}
+  };
+}
+
+function normalizeLocalTests(absTarget, rawTestCode) {
+  const targetBase = path.basename(absTarget).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return rawTestCode.replace(
+    new RegExp(`(["'])([^"']*${targetBase})\\1`, "g"),
+    '"./target.mjs"'
+  );
+}
+
 async function handleFix(positionals, flags) {
   const targetFile = positionals[1];
   const testFile = positionals[2];
@@ -375,12 +480,7 @@ async function handleFix(positionals, flags) {
     fs.readFile(absTest, "utf8")
   ]);
 
-  // Normalize relative import of targetFile to ./target.mjs for the isolated sandbox workspace
-  const targetBase = path.basename(absTarget).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const normalizedTests = rawTestCode.replace(
-    new RegExp(`(["'])([^"']*${targetBase})\\1`, "g"),
-    '"./target.mjs"'
-  );
+  const normalizedTests = normalizeLocalTests(absTarget, rawTestCode);
 
   const executionMode = flags.replay ? "replay" : "auto";
   if (executionMode !== "replay" && !process.env.FIREWORKS_API_KEY) {
@@ -458,6 +558,133 @@ async function handleMutate(positionals, flags) {
   }
 }
 
+async function handleCi(positionals, flags) {
+  if (positionals.length > 3) {
+    throw new Error(
+      "Usage: flashpoint ci [scenarioId | <targetFile> <testFile>] [--mode open-weight|nexus-auto] [--replay] [--attest <filePath>] [--json]"
+    );
+  }
+
+  const executionMode = flags.replay ? "replay" : "auto";
+  let scenario = null;
+  let scenarioId = "custom";
+  let targetLabel = "";
+  let buggyCode = "";
+  let baselineTests = "";
+  let stackTrace = "";
+
+  if (positionals.length <= 2) {
+    scenarioId = positionals[1] || "webhook-idempotency";
+    const { getScenarioById, listScenarios } = await import("../src/scenarios/index.mjs");
+    scenario = getScenarioById(scenarioId);
+    if (!scenario) {
+      const available = listScenarios()
+        .map((s) => s.id)
+        .join(", ");
+      throw new Error(
+        `Unknown scenario "${scenarioId}". Available scenarios: ${available} (or pass <targetFile> <testFile> to verify local files).`
+      );
+    }
+    targetLabel = `${scenario.title} (${scenario.id})`;
+    buggyCode = scenario.buggyCode;
+    baselineTests = scenario.baselineTests;
+    stackTrace = scenario.stackTrace || "";
+  } else {
+    const targetFile = positionals[1];
+    const testFile = positionals[2];
+    const absTarget = path.resolve(process.cwd(), targetFile);
+    const absTest = path.resolve(process.cwd(), testFile);
+    const [rawCode, rawTestCode] = await Promise.all([
+      fs.readFile(absTarget, "utf8"),
+      fs.readFile(absTest, "utf8")
+    ]);
+    targetLabel = `${targetFile} (vs ${testFile})`;
+    buggyCode = rawCode;
+    baselineTests = normalizeLocalTests(absTarget, rawTestCode);
+  }
+
+  const { routeInfo, baselineInfo, result } = await runRaceWithCollector({
+    scenario,
+    buggyCode,
+    baselineTests,
+    stackTrace,
+    routingMode: flags.mode,
+    executionMode
+  });
+
+  const resolvedExecutionMode =
+    routeInfo?.executionMode || (executionMode === "replay" ? "replay" : process.env.FIREWORKS_API_KEY ? "live" : "replay");
+
+  const attestation = buildAttestationReceipt({
+    scenarioId,
+    routingMode: routeInfo?.routingMode || flags.mode,
+    executionMode: resolvedExecutionMode,
+    buggyCode,
+    baselineTests,
+    result
+  });
+
+  if (flags.attest) {
+    const absAttest = path.resolve(process.cwd(), flags.attest);
+    await fs.mkdir(path.dirname(absAttest), { recursive: true });
+    await fs.writeFile(absAttest, JSON.stringify(attestation, null, 2) + "\n", "utf8");
+  }
+
+  const winner = result?.winner || null;
+  const passedAll = winner?.passedAll === true;
+
+  if (flags.json) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          target: targetLabel,
+          scenarioId,
+          route: routeInfo,
+          baseline: baselineInfo,
+          ...result,
+          attestation,
+          ...(flags.attest ? { attestationPath: flags.attest } : {})
+        },
+        null,
+        2
+      ) + "\n"
+    );
+  } else {
+    const winnerModel = MODELS[winner?.modelId]?.label || winner?.modelId || "none";
+    const winnerStrategy = winner?.strategy || winner?.lane || "none";
+    const rounds = result?.cegisRoundsUsed ?? 1;
+    const caught = result?.counterexamplesCaught ?? 0;
+    const tapPassed = winner?.totalTestsPassed ?? 0;
+    const tapTotal = winner?.totalTestsRun ?? 0;
+    const wallMs = result?.summaryMetrics?.wallMs ?? 0;
+    const bundleSha256 = attestation?.digests?.bundleSha256 || "";
+
+    const lines = [
+      `=== Flashpoint CI Verification: ${passedAll ? "PASS" : "FAIL"} ===`,
+      `Target:       ${targetLabel}`,
+      `Track:        ${routeInfo?.routingMode || flags.mode} (${resolvedExecutionMode})`,
+      `Winner:       ${winnerStrategy} (${winnerModel})`,
+      `CEGIS Rounds: ${rounds} (counterexamples caught: ${caught})`,
+      `TAP Score:    ${tapPassed}/${tapTotal} passed (${wallMs} ms)`,
+      `SHA-256:      ${bundleSha256}`
+    ];
+    if (flags.attest) {
+      lines.push(`Attestation:  ${flags.attest}`);
+    }
+    process.stdout.write(lines.join("\n") + "\n");
+  }
+
+  process.exitCode = passedAll ? 0 : 1;
+}
+
+async function handleMcp() {
+  const { startMcpServer } = await import("../src/mcp/server.mjs");
+  if (typeof startMcpServer !== "function") {
+    throw new Error("MCP server entrypoint startMcpServer() not found in src/mcp/server.mjs.");
+  }
+  await startMcpServer();
+}
+
 async function handleNexusConfig(flags) {
   const { generateNexusConfigs } = await import("../src/nexus/exporter.mjs");
   const gatewayOrigin = process.env.FLASHPOINT_GATEWAY_URL || "http://localhost:4310";
@@ -466,8 +693,26 @@ async function handleNexusConfig(flags) {
     gatewayOrigin
   });
 
+  const mcpFallback = {
+    command: "claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp",
+    configPath: ".mcp.json",
+    configJson: JSON.stringify(
+      {
+        mcpServers: {
+          flashpoint: {
+            command: "node",
+            args: ["./bin/flashpoint.mjs", "mcp"]
+          }
+        }
+      },
+      null,
+      2
+    )
+  };
+  const mcpConfig = configs.mcp || mcpFallback;
+
   if (flags.json) {
-    process.stdout.write(JSON.stringify(configs, null, 2) + "\n");
+    process.stdout.write(JSON.stringify({ ...configs, mcp: mcpConfig }, null, 2) + "\n");
     return;
   }
 
@@ -500,10 +745,27 @@ async function handleNexusConfig(flags) {
     sections.push(JSON.stringify(configs.openCode.configJson, null, 2));
   }
 
+  if (flags.harness === "all" || flags.harness === "mcp") {
+    sections.push("");
+    sections.push("[MCP Server]");
+    sections.push(`CLI:  ${mcpConfig.command}`);
+    sections.push(`File: ${mcpConfig.configPath}`);
+    sections.push(
+      typeof mcpConfig.configJson === "string"
+        ? mcpConfig.configJson
+        : JSON.stringify(mcpConfig.configJson, null, 2)
+    );
+  }
+
   if (flags.harness === "all") {
     sections.push("");
     sections.push("[OpenAI Verification Gateway cURL]");
     sections.push(configs.gatewayCurl.trimEnd());
+    if (configs.anthropicCurl) {
+      sections.push("");
+      sections.push("[Anthropic Messages Verification Gateway cURL]");
+      sections.push(configs.anthropicCurl.trimEnd());
+    }
   }
 
   process.stdout.write(sections.join("\n") + "\n");
@@ -530,6 +792,12 @@ async function main() {
       break;
     case "mutate":
       await handleMutate(positionals, flags);
+      break;
+    case "ci":
+      await handleCi(positionals, flags);
+      break;
+    case "mcp":
+      await handleMcp();
       break;
     case "nexus-config":
       await handleNexusConfig(flags);

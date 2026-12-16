@@ -80,7 +80,7 @@ export FIREWORKS_API_KEY="fw_..."
 npm start
 ```
 
-Without `FIREWORKS_API_KEY`, Flashpoint runs in **Recorded benchmark replay** mode (explicitly labeled in the UI, CLI, and `x-flashpoint-execution-mode` header): tokens stream at authentic Fireworks Ultra-fast velocity (`~1,180–1,280 tok/s`) against a live `45 tok/s` comparator clock, while **100% of TAP unit/adversarial test execution and fault mutations run live** inside isolated `node --test` child-process sandboxes.
+Without `FIREWORKS_API_KEY`, Flashpoint runs in **Recorded benchmark replay** mode (explicitly labeled in the UI, CLI, and `x-flashpoint-execution-mode` header): tokens stream at authentic Fireworks Ultra-fast velocity (`~1,180–1,280 tok/s`) against a live `45 tok/s` comparator clock, while **100% of TAP unit/adversarial test execution and fault mutations run live** inside isolated `node --test` child-process sandboxes. For custom local modules or pasted `Custom module & test` code in replay mode, Flashpoint also runs its **Offline Custom AST Fault-Repair Synthesizer** (`src/sandbox/synthesizer.mjs`) to evaluate single-line semantic repairs directly against your `node:test` suite.
 
 ---
 
@@ -98,23 +98,47 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 
 ---
 
-## Terminal CLI (`flashpoint`)
+## Terminal CLI (`flashpoint`) & CI SHA-256 Attestations
 
 ```bash
 ./bin/flashpoint.mjs list
 ./bin/flashpoint.mjs race rate-limiter-drift --mode nexus-auto
 ./bin/flashpoint.mjs mutate ./target.mjs --write
 ./bin/flashpoint.mjs fix ./target.mjs ./target.test.mjs --mode open-weight --write
+./bin/flashpoint.mjs ci webhook-idempotency --attest receipt.json
+./bin/flashpoint.mjs ci ./target.mjs ./target.test.mjs --attest receipt.json --json
+./bin/flashpoint.mjs mcp
 ./bin/flashpoint.mjs nexus-config --harness all --mode nexus-auto
+```
+
+- **`flashpoint ci --attest receipt.json`**: Runs the 2-round CEGIS verification gate on any scenario or local `<targetFile> <testFile>`, writes a canonical SHA-256 verification attestation JSON receipt (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`), and exits `0` only if `winner.passedAll === true`.
+- **Live 5-Incident Fleet Sweep & Team ROI Simulator**: In the Workbench UI (**5-incident suite & ROI** tab), click **Run 5-incident suite** to stream `POST /api/benchmark` across all 5 scenarios row-by-row and model monthly/annual spend and engineering hours saved (`25–2,500` verified repairs/day).
+
+---
+
+## Native MCP Server (`flashpoint mcp`)
+
+Flashpoint includes a zero-dependency **Model Context Protocol (MCP)** JSON-RPC 2.0 server (`src/mcp/server.mjs`) over clean `stdio` (auto-supporting newline-delimited JSON-RPC and `Content-Length` framing) exposing 4 tools:
+
+1. `flashpoint_cegis_fix` — Run 2-round CEGIS verification and return the winning diff, patched source, and attestation.
+2. `flashpoint_verify_sandbox` — Execute `{ code, testCode, timeoutMs }` inside the isolated Node TAP sandbox.
+3. `flashpoint_mutate_fault` — Inject a deterministic test-breaking semantic fault for verification testing.
+4. `flashpoint_nexus_route` — Score AST complexity and return Fireworks Nexus lane routing and cost comparison.
+
+Register Flashpoint directly in Claude Code or `.mcp.json`:
+
+```bash
+claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp
 ```
 
 ---
 
-## Drop-In OpenAI `/v1/chat/completions` Verification Gateway
+## Dual-Protocol `/v1` Verification Gateway (`/v1/chat/completions` & `/v1/messages`)
 
-Point any OpenAI-compatible coding agent or SDK to `http://localhost:4310/v1` using virtual models `flashpoint/cegis-ultrafast` (`open-weight`) or `flashpoint/nexus-auto` (`nexus-auto`):
+Point any OpenAI-compatible agent (`http://localhost:4310/v1`) or Anthropic-compatible agent (`http://localhost:4310`) to Flashpoint using virtual models `flashpoint/cegis-ultrafast` (`open-weight`) or `flashpoint/nexus-auto` (`nexus-auto`):
 
 ```bash
+# OpenAI Chat Completions Gateway
 curl -s http://localhost:4310/v1/chat/completions \
   -H "Content-Type: application/json" \
   -D - \
@@ -130,24 +154,45 @@ curl -s http://localhost:4310/v1/chat/completions \
       "scenarioId": "webhook-idempotency"
     }
   }'
+
+# Anthropic Messages Gateway (JSON or stream: true SSE)
+curl -s http://localhost:4310/v1/messages \
+  -H "Content-Type: application/json" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "x-api-key: ${FIREWORKS_API_KEY:-demo-replay}" \
+  -D - \
+  -d '{
+    "model": "flashpoint/cegis-ultrafast",
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Fix the concurrency bug in webhook-idempotency and verify with adversarial tests."
+      }
+    ],
+    "flashpoint": {
+      "scenarioId": "webhook-idempotency"
+    }
+  }'
 ```
 
-Every `/v1/chat/completions` response includes verification telemetry headers:
+Every `/v1/chat/completions` and `/v1/messages` response includes verification telemetry headers:
 - `x-flashpoint-winner-model`
 - `x-flashpoint-cegis-rounds`
 - `x-flashpoint-tests-passed`
 - `x-flashpoint-tok-per-sec`
 - `x-flashpoint-cost-saved-pct`
 - `x-flashpoint-execution-mode`
+- `x-flashpoint-attestation-sha256`
 
 ---
 
 ## Fireworks Nexus CLI Integration
 
-Generate ready-to-paste harness configs anytime with `./bin/flashpoint.mjs nexus-config`:
+Generate ready-to-paste harness and MCP configs anytime with `./bin/flashpoint.mjs nexus-config --harness all`:
 
 ```bash
-npm install -g @fireworks-ai/nexus
+curl -fsSL https://nexus.fireworks.ai/install.sh | bash
 nexus login
 
 # Launch coding harnesses through Fireworks Nexus
@@ -155,6 +200,9 @@ nexus claude
 nexus codex
 nexus opencode
 nexus auto
+
+# Or register the native Flashpoint MCP server
+claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp
 ```
 
 ---

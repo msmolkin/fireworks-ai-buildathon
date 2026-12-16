@@ -32,26 +32,26 @@
 
 ---
 
-## `1:05–1:35` — Live Fault Mutator + `/v1` Gateway + Terminal CLI `flashpoint fix`
+## `1:05–1:35` — Custom AST Synthesizer, CI SHA-256 Attestation & Dual-Protocol `/v1` Gateway
 
 **Visual**:
-1. Click **Inject Fault** (`POST /api/sandbox/mutate`) in the Workbench to inject a live semantic mutation and show the immediate failing TAP report, OR run in Terminal 2:
+1. Switch the scenario selector to **`Custom module & test`** (pre-populated `calculateTierDiscount` boundary bug) and click **Race CEGIS patches** (or **Inject Fault**), showing the offline AST synthesizer (`src/sandbox/synthesizer.mjs`) turn `2/3 failing` into `3/3 green` and clicking **Download receipt** (`flashpoint-attestation-*.json`).
+2. In Terminal 2, run CI verification with a SHA-256 receipt and test either gateway endpoint:
    ```bash
-   ./bin/flashpoint.mjs mutate /tmp/demo-target.mjs --write
-   ./bin/flashpoint.mjs fix /tmp/demo-target.mjs /tmp/demo-target.test.mjs --write
+   ./bin/flashpoint.mjs ci webhook-idempotency --attest /tmp/receipt.json
    ```
-2. Run a one-line `curl` against `http://localhost:4310/v1/chat/completions` with `"model": "flashpoint/cegis-ultrafast"` and point out the `x-flashpoint-*` verification response headers (`x-flashpoint-winner-model`, `x-flashpoint-cegis-rounds`, `x-flashpoint-tests-passed`, `x-flashpoint-tok-per-sec`).
+3. Toggle the Workbench **`/v1` Gateway** tab between **`OpenAI /v1/chat/completions`** and **`Anthropic /v1/messages`**, click **Test `/v1` gateway**, and highlight `x-flashpoint-attestation-sha256` alongside `x-flashpoint-winner-model` and `x-flashpoint-cegis-rounds`.
 
 **Narration**:
-> "You can inject live semantic faults to prove the sandbox catches regressions on the spot, fix any local module and `node:test` suite from the terminal with `flashpoint fix`, or point any OpenAI-compatible agent to `/v1/chat/completions` and get verified patches back with `x-flashpoint-*` proof headers."
+> "You can drop in custom modules repaired by our offline AST synthesizer, export cryptographic SHA-256 attestation receipts with `flashpoint ci --attest`, or point either OpenAI or Anthropic coding-agent SDKs at `/v1/chat/completions` and `/v1/messages` with proof headers attached."
 
 ---
 
-## `1:35–2:00` — Nexus Auto & Config Export
+## `1:35–2:00` — 5-Incident Fleet Sweep, ROI Simulator & MCP / Nexus Export
 
 **Visual**:
-1. Toggle the Workbench routing switch to **`Nexus Auto`** and run `rate-limiter-drift` (showing AST complexity routing `hardened` to `model: "auto"` alongside Ultra-fast lanes, catching NTP backward clock skew).
-2. Open the **Nexus CLI Export** panel (or run `./bin/flashpoint.mjs nexus-config --mode nexus-auto`) showing ready-to-run `nexus claude`, `nexus codex`, `nexus opencode`, and `nexus auto` configs.
+1. Open the **5-incident suite & ROI** tab, click **Run 5-incident suite** (`POST /api/benchmark`) to stream all 5 scenarios row-by-row, and scrub the **Verified repairs / day** slider (`25–2,500`) to show live monthly/annual spend and engineering hours saved.
+2. Open the **Fireworks Nexus CLI** tab (or run `./bin/flashpoint.mjs nexus-config --harness mcp --mode nexus-auto`), showing `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` and `claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp` (exposing `flashpoint_cegis_fix`, `flashpoint_verify_sandbox`, `flashpoint_mutate_fault`, and `flashpoint_nexus_route`).
 
 **Narration**:
-> "Switch to Nexus Auto to combine Fireworks Nexus smart routing on high-complexity invariants with open-weight Ultra-fast speed on repairs, and export ready-to-run configs for Claude Code, Codex, and OpenCode. Flashpoint: sub-2-second verified patches powered by Fireworks Ultra-fast and Nexus."
+> "Run the full 5-incident fleet sweep and Team ROI simulator live in the workbench, install Fireworks Nexus, and attach Flashpoint's native 4-tool MCP server straight to Claude Code. Flashpoint: sub-2-second verified patches powered by Fireworks Ultra-fast and Nexus."

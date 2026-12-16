@@ -3,7 +3,7 @@
 ## 1. Project Overview & Intended User
 
 **Project Name**: Flashpoint  
-**One-Line Pitch**: Sub-2-second 2-round Counterexample-Guided Inductive Synthesis (CEGIS) incident patch racer, isolated Node TAP sandbox verifier, and drop-in OpenAI `/v1` Fireworks Nexus verification gateway.
+**One-Line Pitch**: Sub-2-second 2-round Counterexample-Guided Inductive Synthesis (CEGIS) incident patch racer, isolated Node TAP sandbox verifier, native MCP server, and dual-protocol OpenAI/Anthropic `/v1` Fireworks Nexus verification gateway.
 
 **Problem Statement**:  
 At legacy `~45 tok/s` inference speeds, running a multi-step verification loop—generating competing patches, synthesizing adversarial edge-case tests, executing tests, and feeding failing counterexamples back into a repair round—takes **46–54 seconds**. As a result, developers and coding agents fall back to single-shot unverified completions that frequently pass happy-path unit tests while introducing subtle concurrency, rollback, or boundary regressions.
@@ -13,11 +13,11 @@ Flashpoint exploits **Fireworks Ultra-fast (`1,200+ tok/s`)** and **Fireworks Ne
 1. **Round 1 Parallel Speculative Fan-Out**: Simultaneously streams 3 specialized lanes (`surgical`, `hardened`, and `adversarial` counterexample generator).
 2. **Parallel Isolated TAP Verification**: Runs both baseline tests and the Breaker's adversarial tests inside ephemeral `node --test --test-reporter=tap` child-process sandboxes.
 3. **Round 2 Conditional CEGIS Micro-Repair**: Whenever the fast `surgical` patch passes 100% of baseline tests but is caught by an adversarial counterexample (e.g., poisoned inflight lock on transient gateway error in `webhook-idempotency`, or negative NTP clock skew in `rate-limiter-drift`), Flashpoint feeds the exact failing TAP diagnostic back to `deepseek-v4p1-flash-1017-ultrafast` for immediate Round-2 repair and re-verification.
-4. **Pareto Winner Selection & Drop-In Gateway**: Selects the minimal, 100%-verified diff and returns it via an interactive single-screen Workbench UI, a Terminal CLI (`bin/flashpoint.mjs`), or an OpenAI-compatible `/v1/chat/completions` gateway (`flashpoint/cegis-ultrafast`, `flashpoint/nexus-auto`).
+4. **Pareto Winner Selection, SHA-256 Attestations & Drop-In Gateways**: Selects the minimal, 100%-verified diff, generates a canonical SHA-256 verification attestation receipt (`src/nexus/attestation.mjs`), and returns it via an interactive single-screen Workbench UI (including a **5-incident suite & ROI** simulator), a Terminal CLI (`bin/flashpoint.mjs`, including `ci --attest`), a native MCP stdio server (`flashpoint mcp`), or drop-in OpenAI (`/v1/chat/completions`) and Anthropic (`/v1/messages`) verification gateways (`flashpoint/cegis-ultrafast`, `flashpoint/nexus-auto`).
 
 **Intended User**:
-- Backend and platform engineers resolving high-severity production incidents who want mathematically/empirically verified minimal diffs before merging.
-- AI coding-agent users (Claude Code, Codex CLI, OpenCode, or custom OpenAI SDK agents) who want a drop-in `/v1` verification proxy that rejects fragile single-shot patches automatically.
+- Backend and platform engineers resolving high-severity production incidents who want mathematically/empirically verified minimal diffs and cryptographic SHA-256 CI attestation receipts before merging.
+- AI coding-agent users (Claude Code, Codex CLI, OpenCode, MCP clients, or custom OpenAI/Anthropic SDK agents) who want a drop-in `/v1` verification proxy or native MCP toolset that rejects fragile single-shot patches automatically.
 
 ---
 
@@ -44,14 +44,17 @@ Combines open-weight Ultra-fast speed with **Fireworks Nexus Auto** (`model: "au
 
 - **Endpoint**: `https://api.fireworks.ai/inference/v1/chat/completions` (streaming SSE `stream: true`) and `GET /models` key verification (`/api/nexus/ping`).
 - **Authentication Headers**: Forwards `Authorization: Bearer <FIREWORKS_API_KEY>` and `X-Fireworks-Api-Key: <FIREWORKS_API_KEY>`. Optional `x-anthropic-api-key` and `x-openai-api-key` headers are forwarded **exclusively** when `model === "auto"`.
-- **OpenAI Verification Gateway (`/v1/models`, `/v1/chat/completions`)**: Drop-in replacement base URL (`http://localhost:4310/v1`) emitting verification telemetry headers:
+- **Dual-Protocol Verification Gateways (`GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/messages`)**: Drop-in replacement base URL for both OpenAI (`http://localhost:4310/v1`) and Anthropic Messages (`http://localhost:4310`, JSON + SSE `message_start`/`content_block_delta`/`message_stop`), emitting verification telemetry headers:
   - `x-flashpoint-winner-model`
   - `x-flashpoint-cegis-rounds`
   - `x-flashpoint-tests-passed`
   - `x-flashpoint-tok-per-sec`
   - `x-flashpoint-cost-saved-pct`
   - `x-flashpoint-execution-mode`
-- **Fireworks Nexus CLI Config Exporter**: `flashpoint nexus-config` (and `POST /api/nexus/config`) generates ready-to-run commands and config files for `@fireworks-ai/nexus` (`nexus login`, `nexus claude`, `nexus codex`, `nexus opencode`, `nexus auto`).
+  - `x-flashpoint-attestation-sha256`
+- **Native MCP Server & CI SHA-256 Attestations**: `./bin/flashpoint.mjs mcp` exposes 4 JSON-RPC 2.0 tools (`flashpoint_cegis_fix`, `flashpoint_verify_sandbox`, `flashpoint_mutate_fault`, `flashpoint_nexus_route`) over clean stdio; `./bin/flashpoint.mjs ci --attest receipt.json` enforces a 100%-pass CI gate and writes canonical SHA-256 receipts (`bundleSha256`).
+- **Offline Custom AST Fault-Repair Synthesizer & Live Fleet Benchmark**: `src/sandbox/synthesizer.mjs` evaluates single-line AST/operator repairs in parallel sandbox batches for custom local/pasted code in offline replay mode; `POST /api/benchmark` streams a live 5-incident fleet sweep alongside an interactive Team ROI Simulator (`25–2,500` verified repairs/day).
+- **Fireworks Nexus CLI Config Exporter**: `flashpoint nexus-config` (and `POST /api/nexus/config`) generates ready-to-run commands (`curl -fsSL https://nexus.fireworks.ai/install.sh | bash`, `nexus login`, `nexus claude`, `nexus codex`, `nexus opencode`, `claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp`) and config files (`settings.json`, `config.toml`, `opencode.json`, `.mcp.json`).
 
 ---
 
