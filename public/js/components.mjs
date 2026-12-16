@@ -1,3 +1,5 @@
+const LORA_ID_REGEX = /^accounts\/[a-zA-Z0-9_-]+\/models\/[a-zA-Z0-9._-]+$/;
+
 export function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -41,16 +43,20 @@ export function renderRouteAnalysis(containerEl, routeInfo) {
     : routeInfo.lanes || {};
 
   const decision = routeInfo.nexusDecision;
+  const isSpot = (decision?.servingTier || routeInfo.servingTier) === "spot";
   const rows = [
     ["Routing track", routeInfo.routingMode === "nexus-auto" ? "Nexus Auto (open + closed auto)" : "Open-weight only (Fireworks Ultra-fast)"],
+    ["Serving tier", isSpot ? "Spot CI (50% off)" : "Ultra-fast"],
     ["AST complexity score", `${c.score ?? 0} / 100`],
     ...(decision ? [["Nexus decision", decision.autoResolutionLabel], ["Open-weight token share", `${decision.openWeightTokenSharePct ?? 100}%`]] : []),
+    ...(decision?.loraAdapter ? [["Serverless LoRA", decision.loraAdapter]] : []),
+    ...(decision?.securityAdvisory ? [["Security advisory", decision.securityAdvisory]] : []),
     ["Code metrics", `${c.lineCount ?? 0} lines, ${c.asyncCount ?? 0} async primitives, ${c.branchCount ?? 0} branches`],
     ["Detected signals", signals],
-    ["Lane A (Surgical)", lanesObj.surgical?.modelId || "deepseek-v4p1-flash-1017-ultrafast"],
-    ["Lane B (Hardened)", lanesObj.hardened?.modelId || (routeInfo.routingMode === "nexus-auto" ? "auto" : "kimi-k3p1-pro-ultrafast")],
-    ["Lane C (Breaker)", lanesObj.adversarial?.modelId || "glm-fast-latest"],
-    ["Round 2 (CEGIS)", lanesObj.cegis_repair?.modelId || "deepseek-v4p1-flash-1017-ultrafast"]
+    ["Lane A (Surgical)", lanesObj.surgical?.modelId || (isSpot ? "deepseek-v4p1-flash-1017-us-spot" : "deepseek-v4p1-flash-1017-ultrafast")],
+    ["Lane B (Hardened)", lanesObj.hardened?.modelId || (routeInfo.routingMode === "nexus-auto" ? "auto" : isSpot ? "kimi-k3p1-pro-us-spot" : "kimi-k3p1-pro-ultrafast")],
+    ["Lane C (Breaker)", lanesObj.adversarial?.modelId || (isSpot ? "glm-5p3-us-spot" : "glm-fast-latest")],
+    ["Round 2 (CEGIS)", lanesObj.cegis_repair?.modelId || (isSpot ? "deepseek-v4p1-flash-1017-us-spot" : "deepseek-v4p1-flash-1017-ultrafast")]
   ];
 
   containerEl.innerHTML = rows
@@ -174,11 +180,14 @@ export function renderNexusRouteStrip(stripEl, state) {
   if (!stripEl) return;
 
   const track = state.routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
-  stripEl.dataset.track = track;
-
   const routeInfo = state.routeInfo || {};
   const complexity = routeInfo.complexity || {};
   const decision = routeInfo.nexusDecision || {};
+  const tier = state.servingTier === "spot" || decision.servingTier === "spot" ? "spot" : "ultrafast";
+
+  stripEl.dataset.track = track;
+  stripEl.dataset.tier = tier;
+
   const score = Number(complexity.score ?? 0);
   const threshold = Number(decision.threshold ?? 70);
   const escalated =
@@ -187,11 +196,15 @@ export function renderNexusRouteStrip(stripEl, state) {
       ? decision.escalatedToFrontier
       : score >= threshold);
 
-  let headline = "Open-weight only track · 100% open-weight Ultra-fast routers";
+  const tierSuffix = tier === "spot" ? " · Spot CI (50% off)" : "";
+  let headline =
+    tier === "spot"
+      ? "Open-weight only track · Spot CI (50% off) routers"
+      : "Open-weight only track · 100% open-weight Ultra-fast routers";
   if (track === "nexus-auto") {
     headline = escalated
-      ? `Nexus Auto track · Escalating Lane B via model "auto" (AST ${score}/100 >= ${threshold})`
-      : `Nexus Auto track · Kept 100% open-weight by model "auto" (AST ${score}/100 < ${threshold})`;
+      ? `Nexus Auto track · Escalating Lane B via model "auto" (AST ${score}/100 >= ${threshold})${tierSuffix}`
+      : `Nexus Auto track · Kept 100% open-weight by model "auto" (AST ${score}/100 < ${threshold})${tierSuffix}`;
   }
 
   const signals =
@@ -204,8 +217,14 @@ export function renderNexusRouteStrip(stripEl, state) {
   const trackCost = Number(decision.estimatedTrackCostUsd ?? 0.0024);
   const frontierCost = Number(decision.estimatedFrontierCostUsd ?? 0.032);
   const savingsPct = Number(decision.estimatedSavingsPct ?? 92);
+  const activeLora = decision.loraAdapter || (LORA_ID_REGEX.test(String(state.loraModel || "").trim()) ? String(state.loraModel).trim() : "");
+  const loraSegment = activeLora ? ` · LoRA: ${activeLora.split("/").pop()} ($0 idle GPU)` : "";
 
-  const metaLine = `Signals: ${signals} · ${sharePct}% open-weight tokens · Est. $${trackCost.toFixed(4)} vs $${frontierCost.toFixed(4)} frontier (${Math.round(savingsPct)}% saved)`;
+  const metaLine = `Signals: ${signals} · ${sharePct}% open-weight tokens · Est. $${trackCost.toFixed(4)} vs $${frontierCost.toFixed(4)} frontier (${Math.round(savingsPct)}% saved)${loraSegment}`;
+
+  const advisoryHtml = decision.securityAdvisory
+    ? `<div class="nexus-route-advisory">${escapeHtml(decision.securityAdvisory)}</div>`
+    : "";
 
   const ow = state.trackComparison?.["open-weight"];
   const na = state.trackComparison?.["nexus-auto"];
@@ -222,9 +241,20 @@ export function renderNexusRouteStrip(stripEl, state) {
   const html = `<div class="nexus-route-copy">
       <div class="nexus-route-headline">${escapeHtml(headline)}</div>
       <div class="nexus-route-meta">${escapeHtml(metaLine)}</div>
+      ${advisoryHtml}
       ${comparisonHtml}
     </div>
     <div class="nexus-route-actions">
+      <div class="segmented-control segmented-compact" role="radiogroup" aria-label="Serving tier">
+        <label class="segment-option">
+          <input type="radio" name="serving-tier" value="ultrafast"${tier === "ultrafast" ? " checked" : ""}${disabled ? " disabled" : ""}>
+          <span>Ultra-fast</span>
+        </label>
+        <label class="segment-option">
+          <input type="radio" name="serving-tier" value="spot"${tier === "spot" ? " checked" : ""}${disabled ? " disabled" : ""}>
+          <span>Spot CI (50% off)</span>
+        </label>
+      </div>
       <button type="button" id="btn-compare-tracks" class="btn-secondary"${disabled ? " disabled" : ""}>${escapeHtml(btnLabel)}</button>
     </div>`;
 
@@ -251,11 +281,16 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner, routeI
       const isSelected = selectedLaneKey === key;
       const isWinner = winnerStrategy && winnerStrategy === key && winner?.passedAll;
       const isAutoEscalation = key === "hardened" && lane.modelId === "auto";
-      const modelLabel = isAutoEscalation
-        ? escalated
+      const isLoraModel = Boolean(lane.isLora) || LORA_ID_REGEX.test(String(lane.modelId || ""));
+      let modelLabel = lane.modelId;
+      if (isAutoEscalation) {
+        modelLabel = escalated
           ? "auto · Nexus Auto -> frontier escalation"
-          : "auto · Nexus Auto -> open-weight fast path"
-        : lane.modelId;
+          : "auto · Nexus Auto -> open-weight fast path";
+      } else if (isLoraModel) {
+        const adapterName = String(lane.modelId).split("/").pop();
+        modelLabel = `Serverless LoRA (${adapterName})`;
+      }
 
       let throughputHtml = '<span class="status-muted">Waiting</span>';
       if (lane.status === "streaming") {
@@ -286,14 +321,19 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner, routeI
         lane.status === "streaming" && lane.streamPreview
           ? `<div class="lane-stream-preview">${escapeHtml(lane.streamPreview.slice(-90))}</div>`
           : "";
-      const fallbackNote = lane.fallbackReason
-        ? `<div class="lane-stream-preview">Fallback: ${escapeHtml(lane.fallbackReason)}</div>`
+      const fallbackText = lane.fallbackReason
+        ? lane.fallbackReason
+        : lane.preemptionFallback
+          ? "Spot preemption -> Ultra-fast fallback"
+          : "";
+      const fallbackNote = fallbackText
+        ? `<div class="lane-stream-preview">Fallback: ${escapeHtml(fallbackText)}</div>`
         : "";
 
       return `<tr class="lane-row" data-lane-key="${escapeHtml(key)}" data-selected="${isSelected ? "true" : "false"}" data-escalated="${isAutoEscalation ? "true" : "false"}" tabindex="0">
         <td>
           <div class="lane-strategy">${escapeHtml(lane.label)}${escapeHtml(winnerMark)}</div>
-          <div class="lane-model" data-escalated="${isAutoEscalation ? "true" : "false"}">${escapeHtml(modelLabel)}</div>
+          <div class="lane-model" data-escalated="${isAutoEscalation ? "true" : "false"}" title="${escapeHtml(lane.modelId)}">${escapeHtml(modelLabel)}</div>
           ${preview}${fallbackNote}
         </td>
         <td class="cell-mono">${throughputHtml}</td>
@@ -414,15 +454,26 @@ export function buildV1GatewayPayload(
   code,
   tests,
   routingMode,
-  protocol = "openai"
+  protocol = "openai",
+  servingTier = "ultrafast",
+  loraModel = ""
 ) {
-  const model = routingMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
+  const normalizedTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const cleanLora = LORA_ID_REGEX.test(String(loraModel || "").trim()) ? String(loraModel).trim() : "";
+  const model =
+    routingMode === "nexus-auto"
+      ? "flashpoint/nexus-auto"
+      : normalizedTier === "spot"
+        ? "flashpoint/cegis-spot"
+        : "flashpoint/cegis-ultrafast";
   const promptText = `Fix the failing ESM module and verify against node:test:\n\n\`\`\`js\n${code.slice(0, 1200)}\n\`\`\``;
   const flashpoint = {
     scenarioId: scenarioId || undefined,
     buggyCode: code,
     baselineTests: tests,
-    routingMode
+    routingMode,
+    servingTier: normalizedTier,
+    ...(cleanLora ? { loraModel: cleanLora } : {})
   };
 
   if (protocol === "anthropic") {
@@ -461,17 +512,33 @@ export function renderGatewayCurl(
   tests,
   routingMode,
   protocol = "openai",
-  nexusConfig = null
+  nexusConfig = null,
+  servingTier = "ultrafast",
+  loraModel = ""
 ) {
   const activeScenarioId = scenarioId || "webhook-idempotency";
-  const usePresetConfig = activeScenarioId === "webhook-idempotency";
+  const normalizedTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const cleanLora = LORA_ID_REGEX.test(String(loraModel || "").trim()) ? String(loraModel).trim() : "";
+  const usePresetConfig =
+    activeScenarioId === "webhook-idempotency" && normalizedTier === "ultrafast" && !cleanLora;
+  const model =
+    routingMode === "nexus-auto"
+      ? "flashpoint/nexus-auto"
+      : normalizedTier === "spot"
+        ? "flashpoint/cegis-spot"
+        : "flashpoint/cegis-ultrafast";
+  const flashpointMeta = {
+    scenarioId: activeScenarioId,
+    routingMode,
+    servingTier: normalizedTier,
+    ...(cleanLora ? { loraModel: cleanLora } : {})
+  };
 
   if (protocol === "anthropic") {
     if (usePresetConfig && nexusConfig?.anthropicCurl) {
       preEl.textContent = nexusConfig.anthropicCurl;
       return;
     }
-    const model = routingMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
     const body = JSON.stringify(
       {
         model,
@@ -482,10 +549,7 @@ export function renderGatewayCurl(
             content: "Verify and repair this production module with 2-round CEGIS."
           }
         ],
-        flashpoint: {
-          scenarioId: activeScenarioId,
-          routingMode
-        }
+        flashpoint: flashpointMeta
       },
       null,
       2
@@ -505,7 +569,6 @@ export function renderGatewayCurl(
     return;
   }
 
-  const model = routingMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
   const body = JSON.stringify(
     {
       model,
@@ -516,10 +579,7 @@ export function renderGatewayCurl(
           content: "Verify and repair this production module with 2-round CEGIS."
         }
       ],
-      flashpoint: {
-        scenarioId: activeScenarioId,
-        routingMode
-      }
+      flashpoint: flashpointMeta
     },
     null,
     2
@@ -691,17 +751,27 @@ export function renderSuiteMatrix(
     .join("");
 }
 
-export function renderRoiSimulator(els, repairsPerDay, suiteAggregate, suiteResults, summaryMetrics) {
+export function renderRoiSimulator(
+  els,
+  repairsPerDay,
+  suiteAggregate,
+  suiteResults,
+  summaryMetrics,
+  servingTier = "ultrafast"
+) {
   const count = Math.max(25, Math.min(2500, Number(repairsPerDay) || 250));
   const completed = (suiteResults || []).filter((r) => r && r.status !== "running" && r.wallMs);
+  const isSpot = servingTier === "spot";
 
-  let speedupFactor = 15.3;
-  let costSavedPct = 92;
-  let avgWallMs = 1025;
+  let speedupFactor = isSpot ? 9.4 : 15.3;
+  let costSavedPct = isSpot ? 96 : 92;
+  let avgWallMs = isSpot ? 1668 : 1025;
   let avgLegacyWallMs = 15683;
   let avgFrontierCostUsd = 0.036;
-  let avgTotalCostUsd = 0.00288;
-  let basisSource = "15.3x speedup and 92% cost reduction vs 45 tok/s closed frontier baseline";
+  let avgTotalCostUsd = isSpot ? 0.00144 : 0.00288;
+  let basisSource = isSpot
+    ? "Spot CI (50% off) baseline: 96% cost reduction and 9.4x speedup vs 45 tok/s closed frontier"
+    : "15.3x speedup and 92% cost reduction vs 45 tok/s closed frontier baseline";
 
   if (completed.length > 0) {
     const n = completed.length;
@@ -718,7 +788,17 @@ export function renderRoiSimulator(els, repairsPerDay, suiteAggregate, suiteResu
     avgTotalCostUsd = sumTotalCost / n || avgTotalCostUsd;
     speedupFactor = Number(suiteAggregate?.avgSpeedupFactor || sumSpeedup / n || speedupFactor);
     costSavedPct = Number(suiteAggregate?.avgCostSavedPct || sumCostSaved / n || costSavedPct);
-    basisSource = `measured ${n}-incident suite (${speedupFactor.toFixed(1)}x speedup, ${Math.round(costSavedPct)}% cost saved vs 45 tok/s)`;
+
+    const suiteWasSpot = suiteAggregate?.servingTier === "spot" || completed.some((r) => r.servingTier === "spot");
+    if (isSpot && !suiteWasSpot) {
+      avgTotalCostUsd = Number((avgTotalCostUsd * 0.5).toFixed(6));
+      costSavedPct =
+        avgFrontierCostUsd > 0
+          ? Number((((avgFrontierCostUsd - avgTotalCostUsd) / avgFrontierCostUsd) * 100).toFixed(1))
+          : costSavedPct;
+    }
+    const tierNote = isSpot ? ", Spot CI 50% off" : "";
+    basisSource = `measured ${n}-incident suite (${speedupFactor.toFixed(1)}x speedup, ${Math.round(costSavedPct)}% cost saved vs 45 tok/s${tierNote})`;
   } else if (summaryMetrics && summaryMetrics.wallMs) {
     speedupFactor = Number(summaryMetrics.speedupFactor || speedupFactor);
     costSavedPct = Number(summaryMetrics.costSavedPct || costSavedPct);
@@ -726,7 +806,17 @@ export function renderRoiSimulator(els, repairsPerDay, suiteAggregate, suiteResu
     avgLegacyWallMs = Number(summaryMetrics.legacyWallMs || Math.round(avgWallMs * speedupFactor));
     avgFrontierCostUsd = Number(summaryMetrics.frontierCostUsd || avgFrontierCostUsd);
     avgTotalCostUsd = Number(summaryMetrics.totalCostUsd || avgTotalCostUsd);
-    basisSource = `measured race (${speedupFactor.toFixed(1)}x speedup, ${Math.round(costSavedPct)}% cost saved vs 45 tok/s)`;
+
+    const raceWasSpot = summaryMetrics.servingTier === "spot";
+    if (isSpot && !raceWasSpot) {
+      avgTotalCostUsd = Number((avgTotalCostUsd * 0.5).toFixed(6));
+      costSavedPct =
+        avgFrontierCostUsd > 0
+          ? Number((((avgFrontierCostUsd - avgTotalCostUsd) / avgFrontierCostUsd) * 100).toFixed(1))
+          : costSavedPct;
+    }
+    const tierNote = isSpot ? ", Spot CI 50% off" : "";
+    basisSource = `measured race (${speedupFactor.toFixed(1)}x speedup, ${Math.round(costSavedPct)}% cost saved vs 45 tok/s${tierNote})`;
   }
 
   const monthlyRepairs = count * 30;
