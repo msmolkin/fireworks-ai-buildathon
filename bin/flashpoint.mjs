@@ -7,7 +7,9 @@ import process from "node:process";
 import { MODELS } from "../src/contracts.mjs";
 
 const VALID_MODES = new Set(["open-weight", "nexus-auto"]);
+const VALID_TIERS = new Set(["ultrafast", "spot"]);
 const VALID_HARNESSES = new Set(["claude", "codex", "opencode", "mcp", "all"]);
+const LORA_ID_REGEX = /^accounts\/[a-zA-Z0-9_-]+\/models\/[a-zA-Z0-9._-]+$/;
 
 function printHelp() {
   const helpText = `Flashpoint — Sub-2-Second 2-Round CEGIS Incident Patch Racer & Fireworks Nexus CLI
@@ -22,11 +24,11 @@ Commands:
   list [--json]
       List the 5 production incident scenarios (id, title, domain, severity).
 
-  race [scenarioId] [--mode open-weight|nexus-auto] [--replay] [--json]
+  race [scenarioId] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--json]
       Run a full 2-round CEGIS speculative race + isolated Node TAP verification.
       Defaults to "webhook-idempotency" if scenarioId is omitted.
 
-  fix <targetFile> <testFile> [--mode open-weight|nexus-auto] [--replay] [--write]
+  fix <targetFile> <testFile> [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--write]
       Verify and repair a local ESM module against a node:test suite using CEGIS.
       Pass --write to apply the verified winning patch back to <targetFile>.
 
@@ -34,7 +36,7 @@ Commands:
       Inject a deterministic single-line semantic fault for live demo/testing.
       Pass --write to overwrite <targetFile> with the mutated source.
 
-  ci [scenarioId | <targetFile> <testFile>] [--mode open-weight|nexus-auto] [--replay] [--attest <filePath>] [--json]
+  ci [scenarioId | <targetFile> <testFile>] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--attest <filePath>] [--json]
       Run the 2-round CEGIS verification gate on a scenario or local module + test suite.
       Exits 0 only if the winning candidate passes 100% of TAP tests; optionally writes a SHA-256 attestation receipt.
 
@@ -46,6 +48,8 @@ Commands:
 
 Options:
   --mode <open-weight|nexus-auto>   Routing track (default: open-weight)
+  --tier <ultrafast|spot>           Serving tier: ultrafast or 50%-off spot CI (default: ultrafast)
+  --lora <accounts/.../models/...>  Optional Serverless LoRA or Cyber Access adapter on Lane A
   --replay                          Force recorded benchmark replay pacing (still runs real TAP tests)
   --write                           Write winning patch or mutation to target file
   --attest <filePath>               Write SHA-256 verification attestation JSON receipt (for ci)
@@ -54,6 +58,7 @@ Options:
 
 Environment:
   FIREWORKS_API_KEY                 Enables live Fireworks Ultra-fast & Nexus Auto inference
+  FIREWORKS_LORA_ADAPTER            Default Serverless LoRA adapter ID (accounts/.../models/...)
   ANTHROPIC_API_KEY                 Optional upstream key forwarded only on model="auto"
   OPENAI_API_KEY                    Optional upstream key forwarded only on model="auto"
   FLASHPOINT_GATEWAY_URL            Gateway origin for nexus-config (default: http://localhost:4310)
@@ -65,6 +70,8 @@ function parseCliArgs(argv) {
   const positionals = [];
   const flags = {
     mode: "open-weight",
+    tier: "ultrafast",
+    lora: String(process.env.FIREWORKS_LORA_ADAPTER || "").trim(),
     harness: "all",
     attest: "",
     replay: false,
@@ -105,6 +112,28 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg.startsWith("--mode=")) {
       flags.mode = arg.slice("--mode=".length);
+    } else if (arg === "--tier") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --tier (expected ultrafast or spot)");
+      }
+      flags.tier = next;
+      i += 1;
+    } else if (arg.startsWith("--tier=")) {
+      flags.tier = arg.slice("--tier=".length);
+    } else if (arg === "--lora") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --lora <accounts/.../models/...>");
+      }
+      flags.lora = next.trim();
+      i += 1;
+    } else if (arg.startsWith("--lora=")) {
+      const val = arg.slice("--lora=".length).trim();
+      if (!val) {
+        throw new Error("Missing value for --lora=<accounts/.../models/...>");
+      }
+      flags.lora = val;
     } else if (arg === "--harness") {
       const next = argv[i + 1];
       if (!next || next.startsWith("--")) {
@@ -123,6 +152,12 @@ function parseCliArgs(argv) {
 
   if (!VALID_MODES.has(flags.mode)) {
     throw new Error(`Invalid --mode "${flags.mode}". Expected "open-weight" or "nexus-auto".`);
+  }
+  if (!VALID_TIERS.has(flags.tier)) {
+    throw new Error(`Invalid --tier "${flags.tier}". Expected "ultrafast" or "spot".`);
+  }
+  if (flags.lora && !LORA_ID_REGEX.test(flags.lora)) {
+    throw new Error(`Invalid --lora "${flags.lora}". Expected "accounts/<org>/models/<adapter>".`);
   }
   if (!VALID_HARNESSES.has(flags.harness)) {
     throw new Error(`Invalid --harness "${flags.harness}". Expected claude, codex, opencode, mcp, or all.`);
@@ -160,11 +195,12 @@ function formatTable(headers, rows) {
   return [headerLine, sepLine, ...bodyLines].join("\n");
 }
 
-function resolveCredentials() {
+function resolveCredentials(loraModel = "") {
   return {
     apiKey: process.env.FIREWORKS_API_KEY || "",
     anthropicApiKey: process.env.ANTHROPIC_API_KEY || "",
-    openaiApiKey: process.env.OPENAI_API_KEY || ""
+    openaiApiKey: process.env.OPENAI_API_KEY || "",
+    loraModel: loraModel || process.env.FIREWORKS_LORA_ADAPTER || ""
   };
 }
 
@@ -186,13 +222,21 @@ function renderRaceReport({ title, routeInfo, baselineInfo, result }) {
   const repair = result.cegisRepair || null;
   const executionMode = routeInfo?.executionMode || (process.env.FIREWORKS_API_KEY ? "live" : "replay");
   const modeLabel = executionMode === "live" ? "Live Fireworks API" : "Recorded benchmark replay";
+  const servingTier = result?.servingTier || routeInfo?.nexusDecision?.servingTier || routeInfo?.servingTier || "ultrafast";
+  const tierLabel = servingTier === "spot" ? "spot (50% off)" : "ultrafast";
+  const loraAdapter = result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || "";
+  const securityAdvisory = routeInfo?.nexusDecision?.securityAdvisory || "";
 
   const lines = [];
   lines.push(`=== Flashpoint 2-Round CEGIS Race: ${title} ===`);
   lines.push(
-    `Track: ${routeInfo?.routingMode || "open-weight"} | Execution: ${modeLabel}` +
+    `Track: ${routeInfo?.routingMode || "open-weight"} | Tier: ${tierLabel} | Execution: ${modeLabel}` +
+      (loraAdapter ? ` | LoRA: ${loraAdapter}` : "") +
       (routeInfo?.complexity ? ` | AST Complexity: ${routeInfo.complexity.score}/100` : "")
   );
+  if (securityAdvisory) {
+    lines.push(`Security Advisory: ${securityAdvisory}`);
+  }
 
   if (baselineInfo) {
     lines.push(
@@ -296,6 +340,8 @@ async function runRaceWithCollector({
   baselineTests,
   stackTrace = "",
   routingMode,
+  servingTier = "ultrafast",
+  loraModel = "",
   executionMode
 }) {
   const [{ runSpeculativeRace }, verifier] = await Promise.all([
@@ -313,8 +359,10 @@ async function runRaceWithCollector({
     baselineTests,
     stackTrace,
     routingMode,
+    servingTier,
+    loraModel,
     executionMode,
-    credentials: resolveCredentials(),
+    credentials: resolveCredentials(loraModel),
     verifier,
     onEvent(eventName, data) {
       if (eventName === "route") {
@@ -350,6 +398,8 @@ async function handleRace(positionals, flags) {
     baselineTests: scenario.baselineTests,
     stackTrace: scenario.stackTrace || "",
     routingMode: flags.mode,
+    servingTier: flags.tier,
+    loraModel: flags.lora,
     executionMode
   });
 
@@ -359,6 +409,8 @@ async function handleRace(positionals, flags) {
         {
           scenarioId: scenario.id,
           title: scenario.title,
+          servingTier: result?.servingTier || routeInfo?.nexusDecision?.servingTier || flags.tier,
+          loraModel: result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || flags.lora || null,
           route: routeInfo,
           baseline: baselineInfo,
           ...result
@@ -495,11 +547,27 @@ async function handleFix(positionals, flags) {
     baselineTests: normalizedTests,
     stackTrace: "",
     routingMode: flags.mode,
+    servingTier: flags.tier,
+    loraModel: flags.lora,
     executionMode
   });
 
   if (flags.json) {
-    process.stdout.write(JSON.stringify({ targetFile, testFile, route: routeInfo, baseline: baselineInfo, ...result }, null, 2) + "\n");
+    process.stdout.write(
+      JSON.stringify(
+        {
+          targetFile,
+          testFile,
+          servingTier: result?.servingTier || routeInfo?.nexusDecision?.servingTier || flags.tier,
+          loraModel: result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || flags.lora || null,
+          route: routeInfo,
+          baseline: baselineInfo,
+          ...result
+        },
+        null,
+        2
+      ) + "\n"
+    );
   } else {
     process.stdout.write(
       renderRaceReport({
@@ -609,11 +677,16 @@ async function handleCi(positionals, flags) {
     baselineTests,
     stackTrace,
     routingMode: flags.mode,
+    servingTier: flags.tier,
+    loraModel: flags.lora,
     executionMode
   });
 
   const resolvedExecutionMode =
     routeInfo?.executionMode || (executionMode === "replay" ? "replay" : process.env.FIREWORKS_API_KEY ? "live" : "replay");
+  const resolvedTier = result?.servingTier || routeInfo?.nexusDecision?.servingTier || routeInfo?.servingTier || flags.tier;
+  const resolvedLora = result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || flags.lora || "";
+  const securityAdvisory = routeInfo?.nexusDecision?.securityAdvisory || "";
 
   const attestation = buildAttestationReceipt({
     scenarioId,
@@ -639,6 +712,8 @@ async function handleCi(positionals, flags) {
         {
           target: targetLabel,
           scenarioId,
+          servingTier: resolvedTier,
+          loraModel: resolvedLora || null,
           route: routeInfo,
           baseline: baselineInfo,
           ...result,
@@ -663,6 +738,9 @@ async function handleCi(positionals, flags) {
       `=== Flashpoint CI Verification: ${passedAll ? "PASS" : "FAIL"} ===`,
       `Target:       ${targetLabel}`,
       `Track:        ${routeInfo?.routingMode || flags.mode} (${resolvedExecutionMode})`,
+      `Tier:         ${resolvedTier === "spot" ? "spot (50% off)" : "ultrafast"}`,
+      ...(resolvedLora ? [`LoRA:         ${resolvedLora}`] : []),
+      ...(securityAdvisory ? [`Advisory:     ${securityAdvisory}`] : []),
       `Winner:       ${winnerStrategy} (${winnerModel})`,
       `CEGIS Rounds: ${rounds} (counterexamples caught: ${caught})`,
       `TAP Score:    ${tapPassed}/${tapTotal} passed (${wallMs} ms)`,
