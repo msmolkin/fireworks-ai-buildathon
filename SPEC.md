@@ -96,6 +96,16 @@ Flashpoint supports **both** Fireworks Ultrafast Buildathon model tracks via an 
    - Routes fast lanes (`surgical`, `adversarial`, `cegis_repair`) to open-weight Ultra-fast routers while routing high-complexity architectural hardening (`hardened`) through Fireworks **Nexus Auto** (`model: "auto"`).
    - Forwards `Authorization: Bearer <FIREWORKS_API_KEY>` and `X-Fireworks-Api-Key: <FIREWORKS_API_KEY>` to `https://api.fireworks.ai/inference/v1/chat/completions`, and optionally forwards `x-anthropic-api-key` / `x-openai-api-key` **only** on `model === "auto"` turns.
 
+### December 2026 Serving Tiers, Serverless LoRA & Cyber Access Pluggability
+- **Expanded Spot Tier (`50% off` Background CI)**:
+  - `servingTier: "spot"` (via UI segmented toggle, `--tier spot`, or `flashpoint/cegis-spot`) switches default lanes to Fireworks Spot routers: `deepseek-v4p1-flash-1017-us-spot`, `kimi-k3p1-pro-us-spot` (unless escalated to `auto`), and `glm-5p3-us-spot` (`540–620 tok/s`).
+  - **Live Preemption Fallback (`SPOT_PREEMPTION_FALLBACK_MAP`)**: When a live Spot completion returns HTTP `429` or `503` (capacity/preemption), `src/nexus/client.mjs` retries once automatically on the paired Ultra-fast router (`deepseek-v4p1-flash-1017-ultrafast`, `kimi-k3p1-pro-ultrafast`, `glm-fast-latest`) and surfaces `preemptionFallback: true`.
+- **No-GPU Serverless LoRA (`accounts/{acct}/models/{adapter}`)**:
+  - Validated by `isValidFireworksLoraId` (`/api/race`, `/api/nexus/route`, `/api/benchmark`, `/v1/*`, `--lora`, `FIREWORKS_LORA_ADAPTER`, and `#input-lora-model`), overriding Lane A (`surgical`) at base per-token pricing (`$0` idle GPU).
+- **Forge-cyber-1 (Cyber Access Program) Honest Pluggability**:
+  - `routeIncident` detects CWE/security signals (`sql-query-construction` and unsafe `eval`, `innerHTML`, `dangerouslySetInnerHTML`, `execSync`, or SQL patterns) and emits `nexusDecision.securitySignalDetected` and `nexusDecision.securityAdvisory`.
+  - Lane A runs on the `DeepSeek-V4.1-Flash` open base shared by `Forge-cyber-1` with pluggable Serverless LoRA / Cyber Access adapter routing; `Forge-cyber-1` explicitly requires Fireworks Cyber Access Program sandbox approval.
+
 ### Execution Modes (Transparency Guarantee)
 - **Live Fireworks API Mode**: Active whenever `FIREWORKS_API_KEY` is configured in the server environment or passed securely per request from session memory. Performs live `GET /models` key verification (`/api/nexus/ping`) and live SSE streaming against `https://api.fireworks.ai/inference/v1/chat/completions`.
 - **Recorded Benchmark Replay Mode**: Active when no API key is configured or when explicitly toggled. Streams authentic recorded candidate tokens paced at Fireworks Ultra-fast velocity (`~1,180–1,280 tok/s`) against a live `45 tok/s` comparator clock, **while still executing 100% real Node.js child-process `node:test` TAP verification and live fault mutations**. The UI and CLI label this mode explicitly as `Recorded benchmark replay`.
@@ -108,8 +118,9 @@ Any external coding agent, SDK, or script can point either its OpenAI `baseURL` 
 
 - **`GET /v1/models`**: Returns OpenAI-formatted model list containing:
   - `flashpoint/cegis-ultrafast` (Open-weight 2-round CEGIS verifier)
+  - `flashpoint/cegis-spot` (Open-weight 50%-off Spot CI 2-round CEGIS verifier)
   - `flashpoint/nexus-auto` (Nexus Auto + 2-round CEGIS verifier)
-  - Underlying Fireworks catalog models
+  - Underlying Fireworks catalog models (including `*-us-spot` routers)
 - **`POST /v1/chat/completions`** (OpenAI Chat Completions Verification Gateway):
   - Accepts standard OpenAI chat completion payloads (`model`, `messages`, `stream`, optional `flashpoint` metadata with `scenarioId`, `buggyCode`, `baselineTests`).
   - Extracts fenced JS/test blocks from `messages` (or matches a scenario / runs the `webhook-idempotency` showcase incident when invoked with a general demo prompt).
@@ -124,6 +135,8 @@ Any external coding agent, SDK, or script can point either its OpenAI `baseURL` 
   - `x-flashpoint-tok-per-sec`
   - `x-flashpoint-cost-saved-pct`
   - `x-flashpoint-execution-mode`
+  - `x-flashpoint-serving-tier`
+  - `x-flashpoint-lora-adapter` (present when Serverless LoRA is active)
   - `x-flashpoint-attestation-sha256`
 
 ---
@@ -176,6 +189,7 @@ Any external coding agent, SDK, or script can point either its OpenAI `baseURL` 
 - **Palette**: Warm architectural stone canvas (`#F6F5F1`), crisp workbench panes (`#FFFFFF`), subtle well (`#ECEAE3`), carbon code/diff surfaces (`#141619`), deep ink text (`#111315`), muted slate (`#50565E`), `1px` hairlines (`#DFDDD4`), Ignition Vermilion primary CTA (`#E5481A`), and semantic pass/fail (`#147A46` / `#C42525`).
 - **Typography**: `Space Grotesk` + `JetBrains Mono` (`tabular-nums` on all speed, token, and cost telemetry). Strictly 3 body sizes (`1.1875rem`, `0.9375rem`, `0.8125rem` / `13px`), zero text `< 13px` above the fold, zero decorative chips/eyebrows/nested cards/em-dashes/`transition: all`, full `@media (prefers-reduced-motion: reduce)` support, and zero horizontal overflow on `390x844` mobile.
 - **Wave 2 Interactive Surfaces**: Pre-populated `Custom module & test` starter (`calculateTierDiscount`), `Download receipt` button (`flashpoint-attestation-<scenarioId>.json`), Dual-Protocol `/v1` Gateway toggle (`OpenAI /v1/chat/completions` vs `Anthropic /v1/messages`), `MCP server` harness radio in Fireworks Nexus CLI, and **5-incident suite & ROI** tab (`POST /api/benchmark` + interactive Team ROI Simulator).
+- **Wave 4 December 2026 Surfaces**: Compact `Ultra-fast` vs `Spot CI (50% off)` segmented toggle in `#nexus-route-strip`, `securityAdvisory` banner for CWE / Cyber Access signals, `#input-lora-model` Serverless LoRA input in `#key-drawer`, and Spot CI cost modeling in the Team ROI Simulator.
 
 ---
 
