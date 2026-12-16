@@ -311,11 +311,18 @@ test("exporter generates valid Fireworks Nexus CLI configs and gateway curl", ()
     preferredModel: "deepseek-v4p1-flash-1017-ultrafast",
     gatewayOrigin: "http://127.0.0.1:4310"
   });
-  assert.match(openCfg.installCommand, /@fireworksai\/nexus/);
+  assert.match(openCfg.installCommand, /nexus\.fireworks\.ai\/install\.sh/);
   assert.equal(openCfg.loginCommand, "nexus login");
   assert.match(openCfg.claudeCode.command, /nexus claude/);
   assert.match(openCfg.codex.configToml, /http:\/\/127\.0\.0\.1:4310\/v1/);
   assert.match(openCfg.gatewayCurl, /flashpoint\/cegis-ultrafast/);
+  assert.equal(openCfg.mcp.command, "claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp");
+  assert.equal(openCfg.mcp.configPath, ".mcp.json");
+  const mcpParsed = JSON.parse(openCfg.mcp.configJson);
+  assert.equal(mcpParsed.mcpServers.flashpoint.command, "node");
+  assert.match(openCfg.anthropicCurl, /\/v1\/messages/);
+  assert.match(openCfg.anthropicCurl, /anthropic-version: 2023-06-01/);
+  assert.match(openCfg.anthropicCurl, /flashpoint\/cegis-ultrafast/);
 
   const claudeParsed = JSON.parse(openCfg.claudeCode.settingsJson);
   assert.equal(
@@ -328,6 +335,7 @@ test("exporter generates valid Fireworks Nexus CLI configs and gateway curl", ()
   const autoCfg = generateNexusConfigs({ routingMode: "nexus-auto" });
   assert.match(autoCfg.claudeCode.command, /--model auto/);
   assert.match(autoCfg.gatewayCurl, /flashpoint\/nexus-auto/);
+  assert.match(autoCfg.anthropicCurl, /flashpoint\/nexus-auto/);
 });
 
 test("client parseCandidatePayload and replay streaming work accurately", async () => {
