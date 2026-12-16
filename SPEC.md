@@ -24,14 +24,17 @@ Suppose a complete 2-round CEGIS verification cycle requires:
 
 Total causal token depth across 2 sequential causal rounds = `~650 + ~380 = ~1,030` critical-path tokens (and `~2,020` total generated tokens across all lanes):
 
-| Metric | Legacy `45 tok/s` Frontier (Sequential/Single-Thread) | Flashpoint on Fireworks Ultra-fast (`1,200+ tok/s`) | Advantage |
+| Metric | Legacy `45 tok/s` Frontier | Flashpoint on Fireworks Ultra-fast (`1,200+ tok/s`) | Advantage |
 |---|---:|---:|---|
-| Round 1 TTFT + Stream | `~15,100 ms` (single) / `~37,000 ms` (3-way) | `~55 ms` TTFT + `~520 ms` stream | **~28x–65x faster** |
+| Round 1 TTFT + Stream | `~15,100 ms` (causal) / `~37,000 ms` (serialized 3-way) | `~55 ms` TTFT + `~520 ms` stream | **~28x–65x faster** |
 | Sandbox Verification R1 | `~120 ms` | `~120 ms` | Real `node:test` TAP |
 | Round 2 CEGIS Micro-Repair | `~8,900 ms` | `~320 ms` | **~28x faster** |
 | Sandbox Verification R2 | `~95 ms` | `~95 ms` | Real `node:test` TAP |
-| **Total End-to-End 2-Round CEGIS** | **`~46,100 ms` – `~54,000 ms`** | **`~1,110 ms` – `~1,650 ms`** | **`< 2.0s` interactive** |
-| **Cost per Verified Incident** | `~$0.025–$0.045` | `~$0.0008–$0.0016` | **~95% cost savings** |
+| **Serialized 3-Way Fan-Out (Theoretical)** | **`~46,100 ms – ~54,000 ms`** | **`634 ms – 1,114 ms`** | **`< 1.2s` interactive** |
+| **Measured Causal Baseline (`estimateFrontierBaseline`)** | **`10,064 ms – 19,218 ms`** (`71,249 ms` 5-suite) | **`634 ms – 1,114 ms`** (`4,606 ms` 5-suite) | **`15.4x` avg speedup** |
+| **Measured Cost (5-Scenario Sweep)** | **`$0.144015`** (`~$0.024–$0.034`/incident) | **`$0.011136`** (`~$0.0018–$0.0025`/incident) | **`92.3%` avg cost saved** |
+
+*(See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full measured 5-scenario sweep: `1,243 tok/s` avg peak / `1,258 tok/s` max, `3` Round-2 repairs triggered, `5/5` verified winners.)*
 
 ---
 
@@ -146,16 +149,16 @@ Any external coding agent, SDK, or script can point either its OpenAI `baseURL` 
 - **Native MCP Server (`./bin/flashpoint.mjs mcp`, `src/mcp/server.mjs`)**:
   - Speaks JSON-RPC 2.0 Model Context Protocol (`protocolVersion: "2024-11-05"`) over clean `stdio` (supporting both newline-delimited JSON-RPC and `Content-Length:` framing).
   - Exposes 4 tools:
-    1. `flashpoint_cegis_fix`: Run 2-round CEGIS verification on a `scenarioId` or custom `{ buggyCode, baselineTests }` and return the winning diff, patched source, and attestation.
+    1. `flashpoint_cegis_fix`: Run 2-round CEGIS verification on a `scenarioId` or custom `{ buggyCode, baselineTests }` (with optional `servingTier: "ultrafast" | "spot"` and `loraModel: "accounts/<org>/models/<adapter>"`) and return the winning diff, patched source, `cegisRepair` (if triggered), `servingTier`, `loraAdapter`, and SHA-256 `attestation`.
     2. `flashpoint_verify_sandbox`: Execute `{ code, testCode, timeoutMs }` inside the isolated Node TAP sandbox.
     3. `flashpoint_mutate_fault`: Inject a deterministic test-breaking semantic fault (`src/sandbox/mutator.mjs`) for validation or live demos.
-    4. `flashpoint_nexus_route`: Run `routeIncident` AST complexity scoring and Fireworks Nexus model assignment.
-  - Install Nexus CLI via `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` and register the MCP server via `claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp` (or `.mcp.json` via `./bin/flashpoint.mjs nexus-config --harness mcp`).
+    4. `flashpoint_nexus_route`: Run `routeIncident` AST complexity scoring and Fireworks Nexus model assignment (with optional `servingTier` and `loraModel`).
+  - Install Nexus CLI via `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` and register the MCP server via `claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp` (or `.mcp.json` via `./bin/flashpoint.mjs nexus-config --harness mcp`, with optional `--tier` and `--lora` flags for exported `/v1` cURL snippets).
 - **SHA-256 Verification Attestation Receipts (`src/nexus/attestation.mjs`, `flashpoint ci --attest`)**:
-  - Computes canonical SHA-256 digests (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`) and `attestationId` (`fp_att_<16 hex>`).
-  - Emitted in `complete` SSE events, `/v1` `flashpoint.attestation` + `x-flashpoint-attestation-sha256` header, downloadable in the Workbench (`flashpoint-attestation-<scenarioId>.json`), and writable in CI via `./bin/flashpoint.mjs ci [scenarioId | <targetFile> <testFile>] --attest receipt.json` (exiting `0` only if `winner.passedAll === true`).
+  - Computes canonical SHA-256 digests (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`), `servingTier` (`"ultrafast" | "spot"`), `loraAdapter`, and `attestationId` (`fp_att_<16 hex>`). When `servingTier !== "ultrafast"` or `loraAdapter !== null`, `servingTier` and `loraAdapter` are hashed directly into `bundleSha256` for distinct Spot/LoRA digests while preserving backward-compatible default Ultra-fast digests.
+  - Emitted in `complete` SSE events, `/v1` `flashpoint.attestation` + `x-flashpoint-attestation-sha256` header, MCP `flashpoint_cegis_fix`, downloadable in the Workbench (`flashpoint-attestation-<scenarioId>.json`), and writable in CI via `./bin/flashpoint.mjs ci [scenarioId | <targetFile> <testFile>] --attest receipt.json` (exiting `0` only if `winner.passedAll === true`).
 - **Offline Custom AST Fault-Repair Synthesizer (`src/sandbox/synthesizer.mjs`)**:
-  - When custom `buggyCode` + `baselineTests` are submitted in `replay` mode without `FIREWORKS_API_KEY`, `generateHeuristicRepairs` and `synthesizeOfflineCandidates` evaluate up to 16 single-line AST/operator repairs (boundary operators, equality inversions, guard bypasses, `finally` lock restores, off-by-ones, `Math.max(0, dt)` timestamp clamps) in parallel sandbox batches of 4 to synthesize verified `surgical`, `hardened`, and `adversarial` candidates locally.
+  - When custom `buggyCode` + `baselineTests` (or modified built-in scenarios) are submitted via `flashpoint fix`, `flashpoint ci`, Workbench `Custom module & test`, `/v1/*`, or MCP `flashpoint_cegis_fix` without `FIREWORKS_API_KEY`, `generateHeuristicRepairs` and `synthesizeOfflineCandidates` evaluate up to 24 priority-ordered single-line AST/operator repairs (boundary operators, equality inversions, guard bypasses, `finally` lock restores, off-by-ones, `Math.max(0, dt)` timestamp clamps) in parallel sandbox batches of 4 to synthesize verified `surgical`, `hardened`, and `adversarial` candidates locally.
 - **Live 5-Incident Fleet Sweep (`POST /api/benchmark`) & Team ROI Simulator**:
   - Streams `suite_start`, `scenario_start`, `scenario_complete`, and `suite_complete` SSE frames across all 5 built-in scenarios (`webhook-idempotency`, `rate-limiter-drift`, `sse-chunk-parser`, `sql-null-filter`, `dag-scheduler-lock`), powering the Workbench's **5-incident suite & ROI** tab (`25–2,500` verified repairs/day simulator).
 
@@ -186,7 +189,7 @@ Any external coding agent, SDK, or script can point either its OpenAI `baseURL` 
 ## 8. Workbench Design System (`gemini-frontend-design`)
 
 - **Direct-to-Workbench Opening (`y = 0`)**: Zero marketing hero banner. Opens immediately into a single-screen interactive workbench with a compact `56px` single-line header.
-- **Palette**: Warm architectural stone canvas (`#F6F5F1`), crisp workbench panes (`#FFFFFF`), subtle well (`#ECEAE3`), carbon code/diff surfaces (`#141619`), deep ink text (`#111315`), muted slate (`#50565E`), `1px` hairlines (`#DFDDD4`), Ignition Vermilion primary CTA (`#E5481A`), and semantic pass/fail (`#147A46` / `#C42525`).
+- **Palette**: Warm architectural stone canvas (`#F6F5F1`), crisp workbench panes (`#FFFFFF`), subtle well (`#ECEAE3`), carbon code/diff surfaces (`#141619`), deep ink text (`#111315`), muted slate (`#50565E`), `1px` hairlines (`#DFDDD4`), Ignition Vermilion graphical bars (`#E5481A`) paired with WCAG AA accessible `--accent-ink` (`#C2360D`, `5.48:1` on `#FFFFFF` and `4.56:1` on `#ECEAE3`) for primary CTA and text accents, and semantic pass/fail (`#147A46` / `#C42525`).
 - **Typography**: `Space Grotesk` + `JetBrains Mono` (`tabular-nums` on all speed, token, and cost telemetry). Strictly 3 body sizes (`1.1875rem`, `0.9375rem`, `0.8125rem` / `13px`), zero text `< 13px` above the fold, zero decorative chips/eyebrows/nested cards/em-dashes/`transition: all`, full `@media (prefers-reduced-motion: reduce)` support, and zero horizontal overflow on `390x844` mobile.
 - **Wave 2 Interactive Surfaces**: Pre-populated `Custom module & test` starter (`calculateTierDiscount`), `Download receipt` button (`flashpoint-attestation-<scenarioId>.json`), Dual-Protocol `/v1` Gateway toggle (`OpenAI /v1/chat/completions` vs `Anthropic /v1/messages`), `MCP server` harness radio in Fireworks Nexus CLI, and **5-incident suite & ROI** tab (`POST /api/benchmark` + interactive Team ROI Simulator).
 - **Wave 4 December 2026 Surfaces**: Compact `Ultra-fast` vs `Spot CI (50% off)` segmented toggle in `#nexus-route-strip`, `securityAdvisory` banner for CWE / Cyber Access signals, `#input-lora-model` Serverless LoRA input in `#key-drawer`, and Spot CI cost modeling in the Team ROI Simulator.

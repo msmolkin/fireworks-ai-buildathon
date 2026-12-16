@@ -2,7 +2,7 @@
 
 > **Sub-2-Second 2-Round CEGIS Incident Patch Racer, Isolated Node TAP Sandbox Verifier & Drop-In Fireworks Nexus Verification Gateway**
 
-At `~45 tok/s`, a multi-round coding agent that generates patches, writes adversarial counterexample tests, and repairs subtle concurrency or boundary regressions takes **46–54 seconds** per incident. At **1,200+ tok/s** on **Fireworks Ultra-fast** and **Fireworks Nexus**, the entire **2-round Counterexample-Guided Inductive Synthesis (CEGIS)** loop completes in **`< 2.0s`** (`~1.1s–1.65s`) at **~95% lower inference cost**.
+At `~45 tok/s`, a serialized 3-way multi-round coding agent that generates patches, writes adversarial counterexample tests, and repairs subtle concurrency or boundary regressions takes **46–54 seconds** per incident (`10.1–19.2s` even along the single causal critical path in `estimateFrontierBaseline`). At **1,200+ tok/s** (`1,243 tok/s` avg peak / `1,258 tok/s` max) on **Fireworks Ultra-fast** and **Fireworks Nexus**, the entire **2-round Counterexample-Guided Inductive Synthesis (CEGIS)** loop completes in **`< 1.2s`** (`634–1,114 ms` measured per scenario, **`15.4x` average speedup**) at **`92.3%` lower inference cost** (`$0.011136` vs `$0.144015` across the 5-scenario sweep).
 
 Flashpoint turns raw token speed into **verified code correctness**—catching patches that pass baseline unit tests (`100%`) yet fail under adversarial concurrency, rollback, or clock-skew conditions, and repairing them in Round 2 before a single diff reaches your editor.
 
@@ -10,16 +10,17 @@ Flashpoint turns raw token speed into **verified code correctness**—catching p
 
 ## Why 1,200+ tok/s Unlocks 2-Round CEGIS
 
-A complete 2-round CEGIS verification cycle spans `~1,030` critical-path causal tokens (`~650` in Round 1 speculative fan-out + `~380` in Round 2 counterexample repair) plus two isolated `node:test` TAP sandbox runs (`~120 ms` + `~95 ms`):
+A complete 2-round CEGIS verification cycle spans `~1,030` critical-path causal tokens (`~650` in Round 1 speculative fan-out + `~380` in Round 2 counterexample repair; `~2,020` total tokens across all lanes) plus two isolated `node:test` TAP sandbox runs (`~120 ms` + `~95 ms`). Across the measured 5-scenario sweep in [docs/BENCHMARKS.md](docs/BENCHMARKS.md):
 
-| Stage | Legacy `45 tok/s` Closed Frontier | Flashpoint on Fireworks Ultra-fast (`1,200+ tok/s`) | Speedup |
+| Stage / Metric | Legacy `45 tok/s` Closed Frontier | Flashpoint on Fireworks Ultra-fast (`1,200+ tok/s`) | Speedup / Savings |
 |---|---:|---:|---|
-| Round 1 TTFT + 3-Way Fan-Out (`~650` causal tok) | `~15,100 ms` (1-way) / `~37,000 ms` (3-way) | `~55 ms` TTFT + `~520 ms` stream | **28x–65x faster** |
+| Round 1 TTFT + 3-Way Fan-Out (`~650` causal tok) | `~15,100 ms` (causal 1-way) / `~37,000 ms` (serialized 3-way) | `~55 ms` TTFT + `~520 ms` stream | **28x–65x faster** |
 | Isolated TAP Sandbox Round 1 (`node --test`) | `~120 ms` | `~120 ms` | Real child-process TAP |
 | Round 2 CEGIS Micro-Repair (`~380` tok) | `~8,900 ms` | `~320 ms` | **~28x faster** |
 | Isolated TAP Sandbox Round 2 (`node --test`) | `~95 ms` | `~95 ms` | Real child-process TAP |
-| **Total 2-Round CEGIS Wall Time** | **`~46,100 ms – ~54,000 ms`** | **`~1,110 ms – ~1,650 ms`** | **`< 2.0s` interactive** |
-| **Estimated Cost per Verified Incident** | `~$0.025 – $0.045` | `~$0.0008 – $0.0016` | **~95% cost savings** |
+| **Serialized 3-Way Fan-Out at 45 tok/s** | **`~46,100 ms – ~54,000 ms`** | **`634 ms – 1,114 ms`** | **`< 1.2s` interactive** |
+| **Measured Causal Baseline (`estimateFrontierBaseline`)** | **`10,064 ms – 19,218 ms`** (`71,249 ms` total) | **`634 ms – 1,114 ms`** (`4,606 ms` total) | **`15.4x` avg speedup** |
+| **Measured Cost (5-Scenario Sweep)** | **`$0.144015`** (`~$0.024–$0.034`/incident) | **`$0.011136`** (`~$0.0018–$0.0025`/incident) | **`92.3%` avg cost saved** |
 
 ---
 
@@ -93,21 +94,23 @@ export FIREWORKS_API_KEY="fw_..."
 npm start
 ```
 
-Without `FIREWORKS_API_KEY`, Flashpoint runs in **Recorded benchmark replay** mode (explicitly labeled in the UI, CLI, and `x-flashpoint-execution-mode` header): tokens stream at authentic Fireworks Ultra-fast velocity (`~1,180–1,280 tok/s`) against a live `45 tok/s` comparator clock, while **100% of TAP unit/adversarial test execution and fault mutations run live** inside isolated `node --test` child-process sandboxes. For custom local modules or pasted `Custom module & test` code in replay mode, Flashpoint also runs its **Offline Custom AST Fault-Repair Synthesizer** (`src/sandbox/synthesizer.mjs`) to evaluate single-line semantic repairs directly against your `node:test` suite.
+Without `FIREWORKS_API_KEY`, Flashpoint runs in **Recorded benchmark replay** mode (explicitly labeled in the UI, CLI, and `x-flashpoint-execution-mode` header): tokens stream at authentic Fireworks Ultra-fast velocity (`~1,180–1,280 tok/s`) against a live `45 tok/s` comparator clock, while **100% of TAP unit/adversarial test execution and fault mutations run live** inside isolated `node --test` child-process sandboxes. For custom local modules (`flashpoint fix`, `flashpoint ci`), MCP `flashpoint_cegis_fix`, or pasted `Custom module & test` / modified scenario code in replay mode, Flashpoint also runs its **Offline Custom AST Fault-Repair Synthesizer** (`src/sandbox/synthesizer.mjs`) to evaluate up to 24 priority-ordered single-line semantic repairs in parallel batches of 4 directly against your `node:test` suite.
 
 ---
 
 ## Production Incident Scenarios & Benchmark Table
 
-Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARKS.md](docs/BENCHMARKS.md) on your machine. Target CEGIS profile across the 5 built-in production incidents:
+Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARKS.md](docs/BENCHMARKS.md) on your machine. Measured CEGIS profile across the 5 built-in production incidents (`open-weight` track, `1,243 tok/s` avg peak / `1,258 tok/s` max, **5/5 verified winners**, **15.4x** avg speedup, **92.3%** avg cost saved):
 
-| Scenario ID | Domain | Round-1 Trap Caught by Breaker | CEGIS R2 Repair | Target Wall Time | Legacy 45 tok/s |
+| Scenario ID | Domain | Rounds & Resolution | Winner (TAP) | Measured Wall | Causal 45 tok/s (`estimateFrontierBaseline`) |
 |---|---|---|---|---:|---:|
-| `webhook-idempotency` | Payments / Concurrency | `surgical` adds `inflight` map but leaks lock on gateway error | Adds `try/finally` eviction | `~1.3s` | `~48s` |
-| `rate-limiter-drift` | API Gateway / Clocks | `surgical` caps capacity but fails negative NTP clock jump | Clamps `Math.max(0, dt)` | `~1.2s` | `~46s` |
-| `sse-chunk-parser` | Streaming / TCP Framing | Split `\r\n\r\n` & partial UTF-8 JSON frames | Stateful line buffer | `~1.1s` | `~41s` |
-| `sql-null-filter` | Query Compiler / Safety | Empty `IN ()`, `= $N` on `null`, unescaped identifiers | `IS NULL` + `FALSE` + quoting | `~1.2s` | `~43s` |
-| `dag-scheduler-lock` | Async Orchestration | Diamond DAG hangs forever on shared parent rejection | Fast error propagation | `~1.2s` | `~44s` |
+| `webhook-idempotency` | Payments / Concurrency | 2 rounds: `surgical` adds `inflight` map, leaks on error -> R2 adds `try/finally` eviction | `cegis_repair` (`5/5`) | `1,051 ms` (`~1.1s`) | `15,662 ms` (`14.9x`, `92.3%` saved) |
+| `rate-limiter-drift` | API Gateway / Clocks | 2 rounds: `surgical` caps capacity, fails negative NTP skew -> R2 clamps `Math.max(0, dt)` | `cegis_repair` (`5/5`) | `949 ms` (`~0.9s`) | `15,818 ms` (`16.7x`, `92.2%` saved) |
+| `sse-chunk-parser` | Streaming / TCP Framing | 2 rounds: split `\r\n\r\n` & partial UTF-8 JSON frames -> R2 stateful line buffer | `cegis_repair` (`5/5`) | `1,114 ms` (`~1.1s`) | `19,218 ms` (`17.3x`, `92.6%` saved) |
+| `sql-null-filter` | Query Compiler / Safety | 1 round: `IS NULL` + `1 = 0` + strict identifier quoting (passes R1 cleanly) | `surgical` (`5/5`) | `634 ms` (`~0.6s`) | `10,487 ms` (`16.5x`, `92.4%` saved) |
+| `dag-scheduler-lock` | Async Orchestration | 1 round: fast error propagation on shared parent rejection (passes R1 cleanly) | `adversarial` (`4/4`) | `858 ms` (`~0.9s`) | `10,064 ms` (`11.7x`, `91.8%` saved) |
+
+> *Aggregate 5-scenario sweep: `4,606 ms` total Flashpoint wall time vs `71,249 ms` causal 45 tok/s baseline (`~46–54s` per incident under serialized 3-way round-trip fan-out); `$0.011136` total vs `$0.144015` closed frontier (`92.3%` cost saved); `3` CEGIS Round-2 repairs triggered.*
 
 ---
 
@@ -123,10 +126,12 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 ./bin/flashpoint.mjs ci sql-null-filter --lora accounts/my-org/models/cwe-repair-lora --attest receipt.json
 ./bin/flashpoint.mjs ci ./target.mjs ./target.test.mjs --attest receipt.json --json
 ./bin/flashpoint.mjs mcp
-./bin/flashpoint.mjs nexus-config --harness all --mode nexus-auto
+./bin/flashpoint.mjs nexus-config --harness all --mode nexus-auto --tier spot --lora accounts/my-org/models/cwe-repair-lora
 ```
 
-- **`flashpoint ci --attest receipt.json`**: Runs the 2-round CEGIS verification gate on any scenario or local `<targetFile> <testFile>`, writes a canonical SHA-256 verification attestation JSON receipt (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`), and exits `0` only if `winner.passedAll === true`.
+- **`flashpoint fix <targetFile> <testFile>` (Offline & Live Parity)**: Repairs local ESM modules via live Fireworks inference when `FIREWORKS_API_KEY` is set or **offline** via `src/sandbox/synthesizer.mjs` when running without an API key, refusing `--write` unless `winner.passedAll === true`.
+- **`flashpoint ci --attest receipt.json`**: Runs the 2-round CEGIS verification gate on any scenario or local `<targetFile> <testFile>`, writes a canonical SHA-256 verification attestation JSON receipt (`servingTier`, `loraAdapter`, `buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`—incorporating `servingTier`/`loraAdapter` in `bundleSha256` when Spot or LoRA is active), and exits `0` only if `winner.passedAll === true`.
+- **`flashpoint nexus-config --tier <ultrafast|spot> --lora <accounts/.../models/...>`**: Exports ready-to-run harness configs and `/v1` cURL snippets pre-configured with `flashpoint/cegis-spot` and Serverless LoRA metadata when specified.
 - **Live 5-Incident Fleet Sweep & Team ROI Simulator**: In the Workbench UI (**5-incident suite & ROI** tab), click **Run 5-incident suite** to stream `POST /api/benchmark` across all 5 scenarios row-by-row and model monthly/annual spend and engineering hours saved (`25–2,500` verified repairs/day).
 
 ---
@@ -135,10 +140,10 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 
 Flashpoint includes a zero-dependency **Model Context Protocol (MCP)** JSON-RPC 2.0 server (`src/mcp/server.mjs`) over clean `stdio` (auto-supporting newline-delimited JSON-RPC and `Content-Length` framing) exposing 4 tools:
 
-1. `flashpoint_cegis_fix` — Run 2-round CEGIS verification and return the winning diff, patched source, and attestation.
+1. `flashpoint_cegis_fix` — Run 2-round CEGIS verification (accepts optional `servingTier: "ultrafast" | "spot"` and `loraModel: "accounts/<org>/models/<adapter>"`) and return the winning diff, patched source, `cegisRepair` (if triggered), `servingTier`, `loraAdapter`, and SHA-256 `attestation`.
 2. `flashpoint_verify_sandbox` — Execute `{ code, testCode, timeoutMs }` inside the isolated Node TAP sandbox.
 3. `flashpoint_mutate_fault` — Inject a deterministic test-breaking semantic fault for verification testing.
-4. `flashpoint_nexus_route` — Score AST complexity and return Fireworks Nexus lane routing and cost comparison.
+4. `flashpoint_nexus_route` — Score AST complexity and return Fireworks Nexus lane routing and cost comparison (accepts optional `servingTier` and `loraModel`).
 
 Register Flashpoint directly in Claude Code or `.mcp.json`:
 
@@ -231,6 +236,7 @@ claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp
 
 ## Documentation
 
+- [Measured 5-Scenario Benchmark Sweep](docs/BENCHMARKS.md)
 - [Architecture & Latency Math](docs/ARCHITECTURE.md)
 - [Buildathon Submission](docs/SUBMISSION.md)
 - [2-Minute Demo Script](docs/DEMO_SCRIPT.md)

@@ -25,18 +25,19 @@ $$T_{\text{CEGIS}}(R) = \underbrace{\left(\text{TTFT} + \frac{1000 \cdot L_1}{R}
 Substituting measured system parameters from `src/contracts.mjs`:
 
 1. **Legacy Closed Frontier Baseline ($R = 45\text{ tok/s}$, $\text{TTFT} = 620\text{ ms}$, $2$ causal rounds)**:
-   - Causal generation only (`estimateFrontierBaseline` with $L_1 + L_2 = 1{,}030$ causal tokens):
+   - Causal critical-path equation (`estimateFrontierBaseline` with $L_1 + L_2 = 1{,}030$ causal tokens):
      $$T_{\text{gen}}(45) = 2 \times 620 + \frac{1000 \times 1030}{45} \approx 24{,}129\text{ ms}$$
-   - Including 3-way serialized or rate-limited Round-1 fan-out ($2{,}020$ total tokens):
-     $$T_{\text{CEGIS}}^{\text{total}}(45) \approx 46{,}100\text{ ms} - 54{,}000\text{ ms}$$
+     Across the 5 measured incidents in [docs/BENCHMARKS.md](BENCHMARKS.md) (varying per-scenario causal tokens and 1–2 causal rounds), `estimateFrontierBaseline` yields **`10,064 ms – 19,218 ms`** per scenario (**`71,249 ms`** total).
+   - Serialized 3-way round-trip fan-out at `45 tok/s` ($2{,}020$ total tokens across all lanes + Round 2):
+     $$T_{\text{CEGIS}}^{\text{serialized}}(45) \approx 46{,}100\text{ ms} - 54{,}000\text{ ms}$$
    - At `45 tok/s`, **99.5%** of wall time is LLM token waiting; developers context-switch out of flow after `~2–5s`.
 
 2. **Fireworks Ultra-fast ($R \approx 1{,}180 - 1{,}240\text{ tok/s}$, $\text{TTFT} \approx 48 - 62\text{ ms}$)**:
    - Round 1 parallel fan-out ($L_1 \approx 650$ tokens at `~1,180–1,240 tok/s`): `~55 ms + ~520 ms = ~575 ms`
    - Sandbox R1: `~120 ms`
-   - Round 2 repair ($L_2 \approx 380$ tokens at `1,240 tok/s`): `~48 ms + ~306 ms ≈ ~354 ms`
+   - Round 2 repair ($L_2 \approx 380$ tokens at `1,240 tok/s`): `~48 ms + ~306 ms ≈ ~354 ms` (skipped when Round 1 passes 100%, as in `sql-null-filter` and `dag-scheduler-lock`)
    - Sandbox R2: `~95 ms`
-   - **Total 2-Round CEGIS**: **`~1,110 ms – ~1,650 ms` (`< 2.0s`)**.
+   - **Measured 5-Scenario Sweep (`docs/BENCHMARKS.md`)**: **`634 ms – 1,114 ms`** per scenario (**`4,606 ms`** total vs **`71,249 ms`** causal 45 tok/s baseline, **`15.4x` average speedup**, **`1,243 tok/s` avg peak / `1,258 tok/s` max**).
 
 ### Amdahl's Law Observation
 Notice that at `1,240 tok/s`, inference generation (`~830–930 ms`) and real TAP sandbox verification (`~215 ms`) enter the same order of magnitude. Making inference any slower immediately explodes past the 2-second interactive threshold; making it `1,200+ tok/s` makes **empirical formal-style counterexample repair feel instantaneous**.
@@ -52,7 +53,7 @@ Notice that at `1,240 tok/s`, inference generation (`~830–930 ms`) and real TA
 | `auto` (Fireworks Nexus Auto) | Nexus Auto | `780` | `74` | `$0.85` | `$2.40` |
 | `frontier-45tps` (Comparator) | Closed Baseline | `45` | `620` | `$3.00` | `$15.00` |
 
-Running 3 parallel Ultra-fast lanes + 1 Round-2 repair (`~2,020` completion tokens, `~1,800` prompt tokens) costs **`~$0.0008–$0.0016`** per verified incident—roughly **95% cheaper** than a single closed frontier pass at `$3/$15` per 1M tokens.
+Running 3 parallel Ultra-fast lanes + optional Round-2 repair costs **`$0.001826–$0.002517`** per verified incident in the 5-scenario sweep (**`$0.011136`** total vs **`$0.144015`** closed frontier at `$3/$15` per 1M tokens—**`92.3%` average cost saved**).
 
 ---
 
@@ -98,7 +99,7 @@ After Round 1 and conditional Round 2 complete, candidates are ranked strictly i
 For live demonstrations (`POST /api/sandbox/mutate` and `flashpoint mutate`), `mutateCode` scans for deterministic semantic patterns (e.g., `===` -> `!==`, `>=` -> `>`, `<=` -> `<`, lock cleanup deletion, `Math.max` clamp removal) and returns `{ mutated, mutatedCode, description, lineNumber, diff }` computed via pure-JS LCS line diff (`src/sandbox/diff.mjs`).
 
 ### Offline Custom AST Fault-Repair Synthesizer (`src/sandbox/synthesizer.mjs`)
-When a developer submits custom `buggyCode` + `baselineTests` (via the Workbench `Custom module & test` starter, `flashpoint ci <target> <test>`, or MCP `flashpoint_cegis_fix`) in `replay` mode without `FIREWORKS_API_KEY`, `generateHeuristicRepairs` and `synthesizeOfflineCandidates` generate candidate single-line AST/operator repairs (guard bypass removals, `// [fault]` / `finally` cleanup restorations, boundary operators `>` <-> `>=` and `<` <-> `<=`, equality inversions, off-by-one increments, `Math.min`/`Math.max` clamps, and `Math.max(0, dt)` timestamp guards) and evaluate up to 16 candidates in parallel batches of 4 inside `verifier.runBaseline` to synthesize verified local candidates cleanly.
+When a developer submits custom `buggyCode` + `baselineTests` (or modified built-in scenarios) via the Workbench `Custom module & test` starter, `flashpoint fix <target> <test>`, `flashpoint ci <target> <test>`, `/v1/*`, or MCP `flashpoint_cegis_fix` without `FIREWORKS_API_KEY`, `generateHeuristicRepairs` and `synthesizeOfflineCandidates` generate candidate single-line AST/operator repairs (guard bypass removals, `// [fault]` / `finally` cleanup restorations, boundary operators `>` <-> `>=` and `<` <-> `<=`, equality inversions, off-by-one increments, `Math.min`/`Math.max` clamps, and `Math.max(0, dt)` timestamp guards) and evaluate up to 24 priority-ordered candidates in parallel batches of 4 inside `verifier.runBaseline` to synthesize verified local candidates cleanly.
 
 ---
 
@@ -108,14 +109,14 @@ Flashpoint exposes four verification interfaces over the same `runSpeculativeRac
 
 - **Workbench & Fleet Benchmark SSE (`POST /api/race`, `POST /api/benchmark`)**:
   - `POST /api/race` streams granular `route`, `baseline`, `token`, `lane_verified`, `cegis_repair`, and `complete` events (including `attestation`) to the browser UI.
-  - `POST /api/benchmark` runs a live 5-incident fleet sweep (`suite_start`, `scenario_start`, `scenario_complete`, `suite_complete`) powering the Workbench **5-incident suite & ROI** simulator.
+  - `POST /api/benchmark` runs a live 5-incident fleet sweep (`suite_start`, `scenario_start`, `scenario_complete`, `suite_complete`, propagating `servingTier`, `routingMode`, and `executionMode`) powering the Workbench **5-incident suite & ROI** simulator.
 - **Dual-Protocol `/v1` Verification Gateways (`GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/messages`)**:
-  - Allows any OpenAI-compatible client (`/v1/chat/completions`) or Anthropic Messages client (`/v1/messages`, JSON + SSE `message_start`/`content_block_start`/`content_block_delta`/`content_block_stop`/`message_delta`/`message_stop`) to select `flashpoint/cegis-ultrafast` or `flashpoint/nexus-auto` and audit verification proof via `x-flashpoint-*` headers including `x-flashpoint-attestation-sha256`.
+  - Allows any OpenAI-compatible client (`/v1/chat/completions`) or Anthropic Messages client (`/v1/messages`, JSON + SSE `message_start`/`content_block_start`/`content_block_delta`/`content_block_stop`/`message_delta`/`message_stop`) to select `flashpoint/cegis-ultrafast`, `flashpoint/cegis-spot`, or `flashpoint/nexus-auto` and audit verification proof via `x-flashpoint-*` headers including `x-flashpoint-serving-tier`, optional `x-flashpoint-lora-adapter`, and `x-flashpoint-attestation-sha256`.
 - **Native MCP Server (`./bin/flashpoint.mjs mcp`, `src/mcp/server.mjs`)**:
-  - Speaks JSON-RPC 2.0 Model Context Protocol (`2024-11-05`) over clean stdio (newline-delimited and `Content-Length` framing) exposing 4 tools: `flashpoint_cegis_fix`, `flashpoint_verify_sandbox`, `flashpoint_mutate_fault`, and `flashpoint_nexus_route`.
-  - Integrates with Fireworks Nexus CLI (`curl -fsSL https://nexus.fireworks.ai/install.sh | bash`) and Claude Code (`claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp`).
+  - Speaks JSON-RPC 2.0 Model Context Protocol (`2024-11-05`) over clean stdio (newline-delimited and `Content-Length` framing) exposing 4 tools: `flashpoint_cegis_fix`, `flashpoint_verify_sandbox`, `flashpoint_mutate_fault`, and `flashpoint_nexus_route` (with optional `servingTier` and `loraModel` arguments on `flashpoint_cegis_fix` and `flashpoint_nexus_route`, and `attestation` / `cegisRepair` output in `flashpoint_cegis_fix`).
+  - Integrates with Fireworks Nexus CLI (`curl -fsSL https://nexus.fireworks.ai/install.sh | bash`) and Claude Code (`claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp`), with `./bin/flashpoint.mjs nexus-config --tier <ultrafast|spot> --lora <accounts/.../models/...>` generating Spot/LoRA-aware `/v1` snippets.
 - **SHA-256 Attestation Receipts (`src/nexus/attestation.mjs`, `flashpoint ci --attest`)**:
-  - Generates canonical SHA-256 digests (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`) and `attestationId` (`fp_att_<16 hex>`), writable to disk via `./bin/flashpoint.mjs ci [scenarioId | <targetFile> <testFile>] --attest receipt.json` or downloadable from the Workbench UI.
+  - Generates canonical SHA-256 digests (`buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`), `servingTier`, `loraAdapter`, and `attestationId` (`fp_att_<16 hex>`), incorporating `servingTier`/`loraAdapter` into `bundleSha256` whenever Spot or LoRA is active. Writable to disk via `./bin/flashpoint.mjs ci [scenarioId | <targetFile> <testFile>] --attest receipt.json` or downloadable from the Workbench UI.
 
 ---
 
