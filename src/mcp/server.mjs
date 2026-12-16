@@ -332,7 +332,8 @@ async function executeCegisFix(args, resolved) {
       failedCount: raceResult.baseline?.failedCount ?? 0,
       totalCount: raceResult.baseline?.totalCount ?? 0
     },
-    attestation: raceResult.attestation || null
+    attestation: raceResult.attestation || null,
+    postmortemMarkdown: raceResult.postmortemMarkdown || null
   };
 }
 

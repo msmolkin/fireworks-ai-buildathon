@@ -4,7 +4,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { MODELS } from "../src/contracts.mjs";
-import { createVerificationAttestation } from "../src/nexus/attestation.mjs";
+import {
+  createVerificationAttestation,
+  verifyVerificationAttestation
+} from "../src/nexus/attestation.mjs";
+import { generateIncidentPostmortem } from "../src/nexus/postmortem.mjs";
 
 const VALID_MODES = new Set(["open-weight", "nexus-auto"]);
 const VALID_TIERS = new Set(["ultrafast", "spot"]);
@@ -24,11 +28,11 @@ Commands:
   list [--json]
       List the 5 production incident scenarios (id, title, domain, severity).
 
-  race [scenarioId] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--json]
+  race [scenarioId] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--report <filePath.md>] [--json]
       Run a full 2-round CEGIS speculative race + isolated Node TAP verification.
       Defaults to "webhook-idempotency" if scenarioId is omitted.
 
-  fix <targetFile> <testFile> [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--write]
+  fix <targetFile> <testFile> [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--write] [--report <filePath.md>]
       Verify and repair a local ESM module against a node:test suite using CEGIS.
       Pass --write to apply the verified winning patch back to <targetFile>.
 
@@ -36,9 +40,13 @@ Commands:
       Inject a deterministic single-line semantic fault for live demo/testing.
       Pass --write to overwrite <targetFile> with the mutated source.
 
-  ci [scenarioId | <targetFile> <testFile>] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--attest <filePath>] [--json]
+  ci [scenarioId | <targetFile> <testFile>] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--attest <filePath>] [--report <filePath.md>] [--json]
       Run the 2-round CEGIS verification gate on a scenario or local module + test suite.
-      Exits 0 only if the winning candidate passes 100% of TAP tests; optionally writes a SHA-256 attestation receipt.
+      Exits 0 only if the winning candidate passes 100% of TAP tests; optionally writes a SHA-256 attestation receipt and Markdown postmortem.
+
+  verify-receipt <receiptFile> [--target <targetFile>] [--tests <testFile>] [--patch <patchedFile>] [--json]
+      Cryptographically recompute and validate a SHA-256 verification attestation receipt (and optional source files).
+      Exits 0 only if the receipt bundle digest and all provided artifact hashes match and verified === true.
 
   mcp
       Start the native Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
@@ -53,6 +61,10 @@ Options:
   --replay                          Force recorded benchmark replay pacing (still runs real TAP tests)
   --write                           Write winning patch or mutation to target file
   --attest <filePath>               Write SHA-256 verification attestation JSON receipt (for ci)
+  --report <filePath.md>            Write Markdown incident postmortem report (for race, fix, ci)
+  --target <filePath>               Verify buggy target source against receipt digest (for verify-receipt)
+  --tests <filePath>                Verify baseline test suite against receipt digest (for verify-receipt)
+  --patch <filePath>                Verify patched module against receipt digest (for verify-receipt)
   --harness <name>                  Filter nexus-config output (claude|codex|opencode|mcp|all)
   --json                            Emit machine-readable JSON output
 
@@ -74,6 +86,10 @@ function parseCliArgs(argv) {
     lora: String(process.env.FIREWORKS_LORA_ADAPTER || "").trim(),
     harness: "all",
     attest: "",
+    report: "",
+    target: "",
+    tests: "",
+    patch: "",
     replay: false,
     write: false,
     json: false,
@@ -103,6 +119,46 @@ function parseCliArgs(argv) {
         throw new Error("Missing value for --attest=<filePath>");
       }
       flags.attest = val;
+    } else if (arg === "--report") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --report <filePath.md>");
+      }
+      flags.report = next;
+      i += 1;
+    } else if (arg.startsWith("--report=")) {
+      const val = arg.slice("--report=".length);
+      if (!val) {
+        throw new Error("Missing value for --report=<filePath.md>");
+      }
+      flags.report = val;
+    } else if (arg === "--target") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --target <filePath>");
+      }
+      flags.target = next;
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      flags.target = arg.slice("--target=".length);
+    } else if (arg === "--tests") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --tests <filePath>");
+      }
+      flags.tests = next;
+      i += 1;
+    } else if (arg.startsWith("--tests=")) {
+      flags.tests = arg.slice("--tests=".length);
+    } else if (arg === "--patch") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error("Missing value for --patch <filePath>");
+      }
+      flags.patch = next;
+      i += 1;
+    } else if (arg.startsWith("--patch=")) {
+      flags.patch = arg.slice("--patch=".length);
     } else if (arg === "--mode") {
       const next = argv[i + 1];
       if (!next || next.startsWith("--")) {
@@ -220,11 +276,17 @@ function renderRaceReport({ title, routeInfo, baselineInfo, result }) {
   const winner = result.winner || {};
   const lanes = Array.isArray(result.lanes) ? result.lanes : [];
   const repair = result.cegisRepair || null;
-  const executionMode = routeInfo?.executionMode || (process.env.FIREWORKS_API_KEY ? "live" : "replay");
-  const modeLabel = executionMode === "live" ? "Live Fireworks API" : "Recorded benchmark replay";
+  const executionMode =
+    result?.executionMode || routeInfo?.executionMode || (process.env.FIREWORKS_API_KEY ? "live" : "replay");
+  const modeLabel =
+    executionMode === "live"
+      ? "Live Fireworks API"
+      : executionMode === "replay-fallback"
+        ? "Replay fallback (live API error)"
+        : "Recorded benchmark replay";
   const servingTier = result?.servingTier || routeInfo?.nexusDecision?.servingTier || routeInfo?.servingTier || "ultrafast";
   const tierLabel = servingTier === "spot" ? "spot (50% off)" : "ultrafast";
-  const loraAdapter = result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || "";
+  const loraAdapter = result?.loraAdapter || result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || "";
   const securityAdvisory = routeInfo?.nexusDecision?.securityAdvisory || "";
 
   const lines = [];
@@ -234,6 +296,9 @@ function renderRaceReport({ title, routeInfo, baselineInfo, result }) {
       (loraAdapter ? ` | LoRA: ${loraAdapter}` : "") +
       (routeInfo?.complexity ? ` | AST Complexity: ${routeInfo.complexity.score}/100` : "")
   );
+  if (Array.isArray(result?.fallbackReasons) && result.fallbackReasons.length > 0) {
+    lines.push(`Fallback Reason: ${result.fallbackReasons[0]}`);
+  }
   if (securityAdvisory) {
     lines.push(`Security Advisory: ${securityAdvisory}`);
   }
@@ -379,6 +444,17 @@ async function runRaceWithCollector({
   return { routeInfo, baselineInfo, result };
 }
 
+async function writePostmortemReportIfRequested(reportPath, result, title) {
+  if (!reportPath) return;
+  const absReport = path.resolve(process.cwd(), reportPath);
+  await fs.mkdir(path.dirname(absReport), { recursive: true });
+  const markdown =
+    result?.postmortemMarkdown && (!title || title === result?.scenarioId)
+      ? result.postmortemMarkdown
+      : generateIncidentPostmortem(result || {}, { title });
+  await fs.writeFile(absReport, markdown, "utf8");
+}
+
 async function handleRace(positionals, flags) {
   const scenarioId = positionals[1] || "webhook-idempotency";
   const { getScenarioById, listScenarios } = await import("../src/scenarios/index.mjs");
@@ -402,6 +478,12 @@ async function handleRace(positionals, flags) {
     loraModel: flags.lora,
     executionMode
   });
+
+  await writePostmortemReportIfRequested(
+    flags.report,
+    result,
+    `${scenario.title} (${scenario.id})`
+  );
 
   if (flags.json) {
     process.stdout.write(
@@ -474,6 +556,12 @@ async function handleFix(positionals, flags) {
     loraModel: flags.lora,
     executionMode
   });
+
+  await writePostmortemReportIfRequested(
+    flags.report,
+    result,
+    `${targetFile} (vs ${testFile})`
+  );
 
   if (flags.json) {
     process.stdout.write(
@@ -606,9 +694,11 @@ async function handleCi(positionals, flags) {
   });
 
   const resolvedExecutionMode =
-    routeInfo?.executionMode || (executionMode === "replay" ? "replay" : process.env.FIREWORKS_API_KEY ? "live" : "replay");
+    result?.executionMode ||
+    routeInfo?.executionMode ||
+    (executionMode === "replay" ? "replay" : process.env.FIREWORKS_API_KEY ? "live" : "replay");
   const resolvedTier = result?.servingTier || routeInfo?.nexusDecision?.servingTier || routeInfo?.servingTier || flags.tier;
-  const resolvedLora = result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || flags.lora || "";
+  const resolvedLora = result?.loraAdapter || result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || flags.lora || "";
   const securityAdvisory = routeInfo?.nexusDecision?.securityAdvisory || "";
 
   const hasMatchingAttestation =
@@ -638,6 +728,12 @@ async function handleCi(positionals, flags) {
     await fs.writeFile(absAttest, JSON.stringify(attestation, null, 2) + "\n", "utf8");
   }
 
+  await writePostmortemReportIfRequested(
+    flags.report,
+    { ...result, attestation },
+    targetLabel
+  );
+
   const winner = result?.winner || null;
   const passedAll = winner?.passedAll === true;
 
@@ -653,7 +749,8 @@ async function handleCi(positionals, flags) {
           baseline: baselineInfo,
           ...result,
           attestation,
-          ...(flags.attest ? { attestationPath: flags.attest } : {})
+          ...(flags.attest ? { attestationPath: flags.attest } : {}),
+          ...(flags.report ? { reportPath: flags.report } : {})
         },
         null,
         2
@@ -684,10 +781,91 @@ async function handleCi(positionals, flags) {
     if (flags.attest) {
       lines.push(`Attestation:  ${flags.attest}`);
     }
+    if (flags.report) {
+      lines.push(`Postmortem:   ${flags.report}`);
+    }
+    if (Array.isArray(result?.fallbackReasons) && result.fallbackReasons.length > 0) {
+      lines.push(`Fallback:     ${result.fallbackReasons[0]}`);
+    }
     process.stdout.write(lines.join("\n") + "\n");
   }
 
   process.exitCode = passedAll ? 0 : 1;
+}
+
+async function handleVerifyReceipt(positionals, flags) {
+  const receiptFile = positionals[1];
+  if (!receiptFile) {
+    throw new Error(
+      "Usage: flashpoint verify-receipt <receiptFile> [--target <targetFile>] [--tests <testFile>] [--patch <patchedFile>] [--json]"
+    );
+  }
+
+  const absReceipt = path.resolve(process.cwd(), receiptFile);
+  const rawReceipt = await fs.readFile(absReceipt, "utf8");
+  let receipt;
+  try {
+    receipt = JSON.parse(rawReceipt);
+  } catch {
+    throw new Error(`Invalid JSON in attestation receipt: ${receiptFile}`);
+  }
+
+  const inputs = {};
+  let absTarget = "";
+  if (flags.target) {
+    absTarget = path.resolve(process.cwd(), flags.target);
+    inputs.buggyCode = await fs.readFile(absTarget, "utf8");
+  }
+  if (flags.tests) {
+    const absTests = path.resolve(process.cwd(), flags.tests);
+    const rawTests = await fs.readFile(absTests, "utf8");
+    inputs.baselineTests = rawTests;
+    if (absTarget) {
+      inputs.baselineTestsCandidates = [rawTests, normalizeLocalTests(absTarget, rawTests)];
+    }
+  }
+  if (flags.patch) {
+    const absPatch = path.resolve(process.cwd(), flags.patch);
+    inputs.patchedCode = await fs.readFile(absPatch, "utf8");
+  }
+
+  const verification = verifyVerificationAttestation(receipt, inputs);
+
+  if (flags.json) {
+    process.stdout.write(
+      JSON.stringify({ receiptFile, ...verification }, null, 2) + "\n"
+    );
+  } else {
+    const statusLabel =
+      verification.valid && verification.verifiedPass
+        ? "VALID & VERIFIED"
+        : verification.valid
+          ? "VALID HASH (UNVERIFIED PATCH)"
+          : "INVALID / TAMPERED";
+    const lines = [
+      `=== Flashpoint Attestation Receipt Verification: ${statusLabel} ===`,
+      `Receipt:      ${receiptFile}`,
+      `Attestation:  ${verification.attestationId || "none"}`,
+      `Scenario:     ${verification.scenarioId || "none"}`,
+      `Expected SHA: ${verification.expectedBundleSha256 || "n/a"}`,
+      `Receipt SHA:  ${verification.actualBundleSha256 || "n/a"}`
+    ];
+    if (verification.checks.buggyCodeHashMatches !== null) {
+      lines.push(`Target Hash:  ${verification.checks.buggyCodeHashMatches ? "MATCH" : "MISMATCH"}`);
+    }
+    if (verification.checks.baselineTestsHashMatches !== null) {
+      lines.push(`Tests Hash:   ${verification.checks.baselineTestsHashMatches ? "MATCH" : "MISMATCH"}`);
+    }
+    if (verification.checks.verifiedPatchHashMatches !== null) {
+      lines.push(`Patch Hash:   ${verification.checks.verifiedPatchHashMatches ? "MATCH" : "MISMATCH"}`);
+    }
+    if (verification.errors.length > 0) {
+      lines.push(`Errors:       ${verification.errors.join("; ")}`);
+    }
+    process.stdout.write(lines.join("\n") + "\n");
+  }
+
+  process.exitCode = verification.valid && verification.verifiedPass ? 0 : 1;
 }
 
 async function handleMcp() {
@@ -812,6 +990,9 @@ async function main() {
       break;
     case "ci":
       await handleCi(positionals, flags);
+      break;
+    case "verify-receipt":
+      await handleVerifyReceipt(positionals, flags);
       break;
     case "mcp":
       await handleMcp();

@@ -2,6 +2,7 @@ import { createVerificationAttestation } from "./attestation.mjs";
 import { compareAgainstFrontier } from "./catalog.mjs";
 import { streamCegisRepair, streamPatchCandidate } from "./client.mjs";
 import { generateNexusConfigs } from "./exporter.mjs";
+import { generateIncidentPostmortem } from "./postmortem.mjs";
 import { routeIncident } from "./router.mjs";
 
 function formatCounterexampleDiagnostic(adversarialResult) {
@@ -481,6 +482,9 @@ export async function runSpeculativeRace({
     nexusConfig,
     attestation
   };
+  completePayload.postmortemMarkdown = generateIncidentPostmortem(completePayload, {
+    title: scenario?.title || effectiveScenarioId
+  });
 
   onEvent("complete", completePayload);
   return completePayload;

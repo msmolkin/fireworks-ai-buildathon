@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { verifyVerificationAttestation } from "./nexus/attestation.mjs";
 import {
   FIREWORKS_DEFAULT_BASE_URL,
   VIRTUAL_GATEWAY_MODELS,
@@ -9,6 +10,7 @@ import {
 } from "./nexus/catalog.mjs";
 import { parseCandidatePayload, pingFireworksKey } from "./nexus/client.mjs";
 import { generateNexusConfigs } from "./nexus/exporter.mjs";
+import { generateIncidentPostmortem } from "./nexus/postmortem.mjs";
 import { runSpeculativeRace } from "./nexus/racer.mjs";
 import { routeIncident } from "./nexus/router.mjs";
 
@@ -676,6 +678,34 @@ export function createAppServer({
           loraModel
         });
         sendJson(res, 200, route);
+        return;
+      }
+
+      // 4c. Cryptographic SHA-256 Attestation Verifier & Postmortem Formatter
+      if (method === "POST" && pathname === "/api/attestation/verify") {
+        const body = await readJsonBody(req);
+        const receipt = body.attestation ?? body.receipt;
+        if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) {
+          sendJson(res, 400, {
+            valid: false,
+            error: "Request body must provide an `attestation` (or `receipt`) JSON object."
+          });
+          return;
+        }
+        const verification = verifyVerificationAttestation(receipt, {
+          buggyCode: body.buggyCode,
+          baselineTests: body.baselineTests,
+          patchedCode: body.patchedCode !== undefined ? body.patchedCode : body.verifiedPatch
+        });
+        sendJson(res, 200, verification);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/postmortem") {
+        const body = await readJsonBody(req);
+        const racePayload = body.raceResult && typeof body.raceResult === "object" ? body.raceResult : body;
+        const markdown = generateIncidentPostmortem(racePayload, { title: body.title });
+        sendJson(res, 200, { markdown });
         return;
       }
 
