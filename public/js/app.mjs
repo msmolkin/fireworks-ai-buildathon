@@ -7,7 +7,7 @@ import {
   estimateLocalRoutePreview,
   getEffectiveExecutionMode,
   getSelectedPatchData
-} from "./state.mjs?v=1.2.0";
+} from "./state.mjs?v=1.3.0";
 import {
   buildV1GatewayPayload,
   renderBaselineStatus,
@@ -25,7 +25,7 @@ import {
   renderUnifiedDiff,
   renderV1Result,
   renderVelocityTimeline
-} from "./components.mjs?v=1.2.0";
+} from "./components.mjs?v=1.3.0";
 
 const store = createStore();
 
@@ -97,6 +97,7 @@ const dom = {
   inputFwKey: document.getElementById("input-fw-key"),
   inputAnthropicKey: document.getElementById("input-anthropic-key"),
   inputOpenaiKey: document.getElementById("input-openai-key"),
+  inputLoraModel: document.getElementById("input-lora-model"),
   btnVerifyKey: document.getElementById("btn-verify-key"),
   btnClearKeys: document.getElementById("btn-clear-keys"),
   keyVerifyResult: document.getElementById("key-verify-result")
@@ -224,7 +225,9 @@ function render(state) {
     state.editorTests,
     state.routingMode,
     state.v1Protocol,
-    state.nexusConfig
+    state.nexusConfig,
+    state.servingTier,
+    state.loraModel
   );
   renderV1Result(dom.v1ResponseWrap, dom.v1HeadersGrid, dom.v1ResponsePre, state.v1Result);
   renderNexusConfig(
@@ -255,7 +258,8 @@ function render(state) {
     state.roiRepairsPerDay,
     state.suiteAggregate,
     state.suiteResults,
-    state.summaryMetrics
+    state.summaryMetrics,
+    state.servingTier
   );
 
   if (state.raceError) {
@@ -348,12 +352,14 @@ async function selectScenario(scenarioId) {
     v1Result: null,
     racePhase: "idle",
     raceError: "",
-    lanes: createDefaultLanes(state.routingMode),
+    lanes: createDefaultLanes(state.routingMode, state.servingTier, state.loraModel),
     routeInfo: estimateLocalRoutePreview(
       scenario.buggyCode || "",
       scenario.baselineTests || "",
       scenario.stackTrace || "",
-      state.routingMode
+      state.routingMode,
+      state.servingTier,
+      state.loraModel
     ),
     velocity: {
       fastTokens: 0,
@@ -368,14 +374,16 @@ async function selectScenario(scenarioId) {
     }
   });
 
-  syncNexusRoute(state.routingMode);
+  syncNexusRoute(state.routingMode, state.servingTier, state.loraModel);
 }
 
 let routeSyncTimer = null;
 
-async function syncNexusRoute(routingModeOverride) {
+async function syncNexusRoute(routingModeOverride, servingTierOverride, loraModelOverride) {
   const state = store.getState();
   const routingMode = routingModeOverride || state.routingMode;
+  const servingTier = servingTierOverride || state.servingTier;
+  const loraModel = loraModelOverride !== undefined ? loraModelOverride : state.loraModel;
   const code = dom.editorCode.value;
   const tests = dom.editorTests.value;
   const stackTrace = state.stackTrace;
@@ -388,13 +396,21 @@ async function syncNexusRoute(routingModeOverride) {
         buggyCode: code,
         baselineTests: tests,
         stackTrace,
-        routingMode
+        routingMode,
+        servingTier,
+        loraModel
       })
     });
     if (!res.ok) return;
     const data = await res.json();
     const latest = store.getState();
-    if (latest.routingMode !== routingMode || latest.editorCode !== code || latest.racing) {
+    if (
+      latest.routingMode !== routingMode ||
+      latest.servingTier !== servingTier ||
+      latest.loraModel !== loraModel ||
+      latest.editorCode !== code ||
+      latest.racing
+    ) {
       return;
     }
 
@@ -406,7 +422,8 @@ async function syncNexusRoute(routingModeOverride) {
           nextLanes[item.strategy] = {
             ...nextLanes[item.strategy],
             modelId: item.modelId || nextLanes[item.strategy].modelId,
-            label: item.label || nextLanes[item.strategy].label
+            label: item.label || nextLanes[item.strategy].label,
+            isLora: Boolean(item.isLora)
           };
         }
       }
@@ -537,11 +554,17 @@ async function injectLiveFault() {
         nextCode,
         testCode,
         store.getState().stackTrace,
-        store.getState().routingMode
+        store.getState().routingMode,
+        store.getState().servingTier,
+        store.getState().loraModel
       )
     });
 
-    syncNexusRoute(store.getState().routingMode);
+    syncNexusRoute(
+      store.getState().routingMode,
+      store.getState().servingTier,
+      store.getState().loraModel
+    );
 
     if (!embeddedResult) {
       await runBaselineSandbox();
@@ -590,7 +613,11 @@ async function startRace() {
   const tests = dom.editorTests.value;
   const raceStartTs = performance.now();
 
-  const initialLanes = createDefaultLanes(current.routingMode);
+  const initialLanes = createDefaultLanes(
+    current.routingMode,
+    current.servingTier,
+    current.loraModel
+  );
   store.setState({
     editorCode: code,
     editorTests: tests,
@@ -632,7 +659,8 @@ async function startRace() {
           nextLanes[item.strategy] = {
             ...nextLanes[item.strategy],
             modelId: item.modelId || nextLanes[item.strategy].modelId,
-            label: item.label || nextLanes[item.strategy].label
+            label: item.label || nextLanes[item.strategy].label,
+            isLora: Boolean(item.isLora)
           };
         }
       }
@@ -780,7 +808,10 @@ async function startRace() {
         cegisRepair: repair,
         winner,
         attestation: payload.attestation || null,
-        summaryMetrics: summary,
+        summaryMetrics: {
+          ...summary,
+          servingTier: payload.servingTier || state.servingTier
+        },
         nexusConfig: payload.nexusConfig || state.nexusConfig,
         selectedLaneKey: preferredKey,
         trackComparison: {
@@ -822,8 +853,13 @@ async function startRace() {
         baselineTests: tests,
         stackTrace: current.stackTrace,
         routingMode: current.routingMode,
+        servingTier: current.servingTier,
+        loraModel: current.loraModel,
         executionMode: current.executionMode,
-        credentials: current.credentials
+        credentials: {
+          ...current.credentials,
+          loraModel: current.loraModel
+        }
       })
     });
 
@@ -874,7 +910,9 @@ async function testV1Gateway() {
       dom.editorCode.value,
       dom.editorTests.value,
       state.routingMode,
-      protocol
+      protocol,
+      state.servingTier,
+      state.loraModel
     );
     const headers = { "Content-Type": "application/json" };
     if (protocol === "anthropic") {
@@ -1017,7 +1055,9 @@ async function runBenchmarkSuite() {
       store.setState({
         suiteRunning: false,
         suiteResults: finalResults,
-        suiteAggregate: payload.aggregate || null,
+        suiteAggregate: payload.aggregate
+          ? { ...payload.aggregate, servingTier: payload.servingTier || current.servingTier }
+          : null,
         suiteStatus: ""
       });
       return;
@@ -1037,8 +1077,13 @@ async function runBenchmarkSuite() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         routingMode: current.routingMode,
+        servingTier: current.servingTier,
+        loraModel: current.loraModel,
         executionMode: current.executionMode,
-        credentials: current.credentials
+        credentials: {
+          ...current.credentials,
+          loraModel: current.loraModel
+        }
       })
     });
 
@@ -1165,12 +1210,14 @@ async function compareBothTracks() {
       store.setState({
         routingMode: track,
         racePhase: "idle",
-        lanes: createDefaultLanes(track),
+        lanes: createDefaultLanes(track, latest.servingTier, latest.loraModel),
         routeInfo: estimateLocalRoutePreview(
           dom.editorCode.value,
           dom.editorTests.value,
           latest.stackTrace,
-          track
+          track,
+          latest.servingTier,
+          latest.loraModel
         )
       });
       fetchNexusConfig(track);
@@ -1197,7 +1244,9 @@ function wireEvents() {
         dom.editorCode.value,
         dom.editorTests.value,
         state.stackTrace,
-        routingMode
+        routingMode,
+        state.servingTier,
+        state.loraModel
       );
 
       if (hadCompletedRace) {
@@ -1213,7 +1262,7 @@ function wireEvents() {
       store.setState({
         routingMode,
         racePhase: "idle",
-        lanes: createDefaultLanes(routingMode),
+        lanes: createDefaultLanes(routingMode, state.servingTier, state.loraModel),
         cegisRepair: null,
         winner: null,
         attestation: null,
@@ -1223,7 +1272,7 @@ function wireEvents() {
         routeInfo: nextRouteInfo
       });
       fetchNexusConfig(routingMode);
-      syncNexusRoute(routingMode);
+      syncNexusRoute(routingMode, state.servingTier, state.loraModel);
     });
   });
 
@@ -1232,6 +1281,48 @@ function wireEvents() {
       const btn = e.target.closest("#btn-compare-tracks");
       if (!btn || btn.disabled) return;
       compareBothTracks();
+    });
+
+    dom.nexusRouteStrip.addEventListener("change", (e) => {
+      if (!e.target.matches('input[name="serving-tier"]')) return;
+      const servingTier = e.target.value === "spot" ? "spot" : "ultrafast";
+      const state = store.getState();
+      if (state.racing || state.comparingTracks) return;
+
+      const hadCompletedRace = Boolean(state.winner) && !state.racing;
+      const nextRouteInfo = estimateLocalRoutePreview(
+        dom.editorCode.value,
+        dom.editorTests.value,
+        state.stackTrace,
+        state.routingMode,
+        servingTier,
+        state.loraModel
+      );
+
+      if (hadCompletedRace) {
+        store.setState({
+          servingTier,
+          trackComparison: { "open-weight": null, "nexus-auto": null },
+          routeInfo: nextRouteInfo
+        });
+        startRace();
+        return;
+      }
+
+      store.setState({
+        servingTier,
+        racePhase: "idle",
+        lanes: createDefaultLanes(state.routingMode, servingTier, state.loraModel),
+        cegisRepair: null,
+        winner: null,
+        attestation: null,
+        summaryMetrics: null,
+        selectedLaneKey: null,
+        trackComparison: { "open-weight": null, "nexus-auto": null },
+        velocity: createInitialVelocity(),
+        routeInfo: nextRouteInfo
+      });
+      syncNexusRoute(state.routingMode, servingTier, state.loraModel);
     });
   }
 
@@ -1266,6 +1357,31 @@ function wireEvents() {
   dom.inputAnthropicKey.addEventListener("input", syncCredentials);
   dom.inputOpenaiKey.addEventListener("input", syncCredentials);
 
+  if (dom.inputLoraModel) {
+    dom.inputLoraModel.addEventListener("input", () => {
+      const loraModel = dom.inputLoraModel.value.trim();
+      const state = store.getState();
+      const nextRouteInfo = estimateLocalRoutePreview(
+        dom.editorCode.value,
+        dom.editorTests.value,
+        state.stackTrace,
+        state.routingMode,
+        state.servingTier,
+        loraModel
+      );
+      const patch = {
+        loraModel,
+        trackComparison: { "open-weight": null, "nexus-auto": null },
+        routeInfo: nextRouteInfo
+      };
+      if (!state.racing && !state.winner) {
+        patch.lanes = createDefaultLanes(state.routingMode, state.servingTier, loraModel);
+      }
+      store.setState(patch);
+      scheduleSyncNexusRoute();
+    });
+  }
+
   dom.editorCode.addEventListener("input", () => {
     const state = store.getState();
     store.setState({
@@ -1275,7 +1391,9 @@ function wireEvents() {
         dom.editorCode.value,
         dom.editorTests.value,
         state.stackTrace,
-        state.routingMode
+        state.routingMode,
+        state.servingTier,
+        state.loraModel
       )
     });
     scheduleSyncNexusRoute();
@@ -1290,7 +1408,9 @@ function wireEvents() {
         dom.editorCode.value,
         dom.editorTests.value,
         state.stackTrace,
-        state.routingMode
+        state.routingMode,
+        state.servingTier,
+        state.loraModel
       )
     });
     scheduleSyncNexusRoute();
@@ -1345,10 +1465,12 @@ function wireEvents() {
         patch.code,
         dom.editorTests.value,
         state.stackTrace,
-        state.routingMode
+        state.routingMode,
+        state.servingTier,
+        state.loraModel
       )
     });
-    syncNexusRoute(state.routingMode);
+    syncNexusRoute(state.routingMode, state.servingTier, state.loraModel);
     dom.baselineStatus.removeAttribute("data-state");
     dom.baselineStatus.textContent = "Applied verified fix to editor. Click Run baseline to confirm green TAP pass.";
   });
@@ -1388,10 +1510,30 @@ function wireEvents() {
     dom.inputFwKey.value = "";
     dom.inputAnthropicKey.value = "";
     dom.inputOpenaiKey.value = "";
-    store.setState({
+    if (dom.inputLoraModel) {
+      dom.inputLoraModel.value = "";
+    }
+    const state = store.getState();
+    const nextRouteInfo = estimateLocalRoutePreview(
+      dom.editorCode.value,
+      dom.editorTests.value,
+      state.stackTrace,
+      state.routingMode,
+      state.servingTier,
+      ""
+    );
+    const patch = {
       credentials: { apiKey: "", anthropicApiKey: "", openaiApiKey: "" },
-      keyVerifyResult: null
-    });
+      loraModel: "",
+      keyVerifyResult: null,
+      trackComparison: { "open-weight": null, "nexus-auto": null },
+      routeInfo: nextRouteInfo
+    };
+    if (!state.racing && !state.winner) {
+      patch.lanes = createDefaultLanes(state.routingMode, state.servingTier, "");
+    }
+    store.setState(patch);
+    syncNexusRoute(state.routingMode, state.servingTier, "");
   });
 
   dom.btnGuidedTour.addEventListener("click", () => {
