@@ -1,4 +1,4 @@
-import { MODELS, STRATEGIES, estimateCostUsd } from "./catalog.mjs";
+import { MODELS, STRATEGIES, estimateCostUsd, isValidFireworksLoraId } from "./catalog.mjs";
 
 export const NEXUS_AUTO_ESCALATION_THRESHOLD = 70;
 
@@ -108,6 +108,9 @@ function buildLaneAssignment(strategy, modelId) {
   };
 }
 
+const SECURITY_SIGNAL_REGEX =
+  /\b(eval|innerHTML|dangerouslySetInnerHTML|execSync|SELECT\s+|WHERE\s+|sanitize|escape)\b/i;
+
 /**
  * Route an incident across 3 Round-1 speculative lanes and Round-2 CEGIS repair.
  */
@@ -115,28 +118,68 @@ export function routeIncident({
   buggyCode = "",
   baselineTests = "",
   stackTrace = "",
-  routingMode = "open-weight"
+  routingMode = "open-weight",
+  servingTier = "ultrafast",
+  loraModel = ""
 } = {}) {
   const normalizedMode = routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+  const normalizedTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const rawLora = String(loraModel || "").trim();
+  const cleanLora = isValidFireworksLoraId(rawLora) ? rawLora : "";
+
   const complexity = analyzeIncidentComplexity({ buggyCode, baselineTests, stackTrace });
+  const hasSecuritySignal =
+    complexity.signals.includes("sql-query-construction") ||
+    SECURITY_SIGNAL_REGEX.test(String(buggyCode || ""));
+
+  const tierModels =
+    normalizedTier === "spot"
+      ? {
+          surgical: "deepseek-v4p1-flash-1017-us-spot",
+          hardenedOpenWeight: "kimi-k3p1-pro-us-spot",
+          adversarial: "glm-5p3-us-spot",
+          cegisRepair: "deepseek-v4p1-flash-1017-us-spot"
+        }
+      : {
+          surgical: "deepseek-v4p1-flash-1017-ultrafast",
+          hardenedOpenWeight: "kimi-k3p1-pro-ultrafast",
+          adversarial: "glm-fast-latest",
+          cegisRepair: "deepseek-v4p1-flash-1017-ultrafast"
+        };
 
   const hardenedModel =
-    normalizedMode === "nexus-auto" ? "auto" : "kimi-k3p1-pro-ultrafast";
+    normalizedMode === "nexus-auto" ? "auto" : tierModels.hardenedOpenWeight;
 
   const lanes = {
-    surgical: buildLaneAssignment("surgical", "deepseek-v4p1-flash-1017-ultrafast"),
+    surgical: buildLaneAssignment("surgical", tierModels.surgical),
     hardened: buildLaneAssignment("hardened", hardenedModel),
-    adversarial: buildLaneAssignment("adversarial", "glm-fast-latest"),
-    cegis_repair: buildLaneAssignment("cegis_repair", "deepseek-v4p1-flash-1017-ultrafast")
+    adversarial: buildLaneAssignment("adversarial", tierModels.adversarial),
+    cegis_repair: buildLaneAssignment("cegis_repair", tierModels.cegisRepair)
   };
+
+  if (cleanLora) {
+    lanes.surgical = {
+      ...lanes.surgical,
+      modelId: cleanLora,
+      apiModel: cleanLora,
+      modelLabel: "Serverless LoRA (" + cleanLora.split("/").pop() + ")",
+      openWeight: true,
+      isLora: true,
+      targetTokPerSec: 980,
+      ttftMs: 68
+    };
+  }
 
   const signalSummary =
     complexity.signals.length > 0 ? complexity.signals.join(", ") : "standard-control-flow";
+  const tierSummary =
+    normalizedTier === "spot" ? "US Spot 50%-off routers" : "Ultra-fast open-weight routers";
+  const loraSuffix = cleanLora ? ` Lane A uses Serverless LoRA (${cleanLora}) at base token pricing ($0 idle GPU).` : "";
 
   const rationale =
     normalizedMode === "nexus-auto"
-      ? `Complexity ${complexity.score}/100 (${signalSummary}). Nexus Auto routes deep hardening via model "auto" while pinning surgical, adversarial breaker, and Round-2 CEGIS repair to Ultra-fast open-weight routers.`
-      : `Complexity ${complexity.score}/100 (${signalSummary}). Open-weight only track fans out across DeepSeek V4.1 Flash Ultra-fast, Kimi K3.1 Pro Ultra-fast, and GLM Fast Latest with DeepSeek V4.1 Flash reserved for Round-2 CEGIS micro-repair.`;
+      ? `Complexity ${complexity.score}/100 (${signalSummary}). Nexus Auto routes deep hardening via model "auto" while pinning surgical, adversarial breaker, and Round-2 CEGIS repair to ${tierSummary}.${loraSuffix}`
+      : `Complexity ${complexity.score}/100 (${signalSummary}). Open-weight only track fans out across ${lanes.surgical.modelLabel}, ${lanes.hardened.modelLabel}, and ${lanes.adversarial.modelLabel} (${tierSummary}) with ${lanes.cegis_repair.modelLabel} reserved for Round-2 CEGIS micro-repair.${loraSuffix}`;
 
   const escalatedToFrontier =
     normalizedMode === "nexus-auto" && complexity.score >= NEXUS_AUTO_ESCALATION_THRESHOLD;
@@ -159,26 +202,19 @@ export function routeIncident({
     cegis_repair: 400
   };
   const totalCompletionTokens = 1850;
+  const effectiveSurgicalModel = cleanLora || tierModels.surgical;
 
   const estimateTrackCost = (laneBModelId) =>
     Number(
       (
-        estimateCostUsd(
-          "deepseek-v4p1-flash-1017-ultrafast",
-          promptTokens,
-          laneCompletionTokens.surgical
-        ) +
+        estimateCostUsd(effectiveSurgicalModel, promptTokens, laneCompletionTokens.surgical) +
         estimateCostUsd(laneBModelId, promptTokens, laneCompletionTokens.hardened) +
-        estimateCostUsd("glm-fast-latest", promptTokens, laneCompletionTokens.adversarial) +
-        estimateCostUsd(
-          "deepseek-v4p1-flash-1017-ultrafast",
-          promptTokens,
-          laneCompletionTokens.cegis_repair
-        )
+        estimateCostUsd(tierModels.adversarial, promptTokens, laneCompletionTokens.adversarial) +
+        estimateCostUsd(tierModels.cegisRepair, promptTokens, laneCompletionTokens.cegis_repair)
       ).toFixed(6)
     );
 
-  const estimatedOpenWeightCostUsd = estimateTrackCost("kimi-k3p1-pro-ultrafast");
+  const estimatedOpenWeightCostUsd = estimateTrackCost(tierModels.hardenedOpenWeight);
   const estimatedTrackCostUsd = escalatedToFrontier
     ? estimateTrackCost("auto")
     : estimatedOpenWeightCostUsd;
@@ -197,11 +233,21 @@ export function routeIncident({
         )
       : 0;
 
+  const securityAdvisory = hasSecuritySignal
+    ? cleanLora
+      ? `CWE / security signal detected: Serverless LoRA (${cleanLora}) active on Lane A at base token pricing ($0 idle GPU), matching DeepSeek V4.1 Flash / Forge-cyber-1 Cyber Access Program pluggability.`
+      : "CWE / security signal detected: Forge-cyber-1 requires Fireworks Cyber Access Program sandbox approval; DeepSeek V4.1 Flash matches its open base and supports pluggable Serverless LoRA adapters (--lora accounts/{acct}/models/{lora}) with $0 idle GPU."
+    : null;
+
   const nexusDecision = {
     threshold: NEXUS_AUTO_ESCALATION_THRESHOLD,
     escalatedToFrontier,
     openWeightTokenSharePct,
     autoResolutionLabel,
+    servingTier: normalizedTier,
+    loraAdapter: cleanLora || null,
+    securitySignalDetected: hasSecuritySignal,
+    securityAdvisory,
     estimatedTrackCostUsd,
     estimatedOpenWeightCostUsd,
     estimatedFrontierCostUsd,
@@ -210,6 +256,8 @@ export function routeIncident({
 
   return {
     routingMode: normalizedMode,
+    servingTier: normalizedTier,
+    loraAdapter: cleanLora || null,
     complexity,
     lanes,
     rationale,
