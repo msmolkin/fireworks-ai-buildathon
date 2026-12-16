@@ -62,8 +62,10 @@ test("unmocked HTTP E2E: health, scenarios, sandbox run, live fault mutator, SSE
     assert.equal(baseRun.passed, false);
 
     // 3. Live fault mutator injects fault into clean code and breaks baseline tests
-    const rateLimiter = scenarios.find((s) => s.id === "rate-limiter-drift");
-    assert.ok(rateLimiter);
+    const rlRes = await fetch(`${baseUrl}/api/scenarios/rate-limiter-drift`);
+    assert.equal(rlRes.status, 200);
+    const { scenario: rateLimiter } = await rlRes.json();
+    assert.ok(rateLimiter?.candidates?.hardened?.patchedCode);
     const mutRes = await fetch(`${baseUrl}/api/sandbox/mutate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

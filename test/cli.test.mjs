@@ -60,3 +60,26 @@ test("scripts/benchmark.mjs --help prints usage", async () => {
   assert.match(stdout, /--write-doc/);
   assert.match(stdout, /--mode open-weight\|nexus-auto/);
 });
+
+test("flashpoint list, nexus-config, and race webhook-idempotency --replay --json run end-to-end", async () => {
+  const listRes = await execFileAsync(process.execPath, [CLI_PATH, "list", "--json"], { cwd: ROOT_DIR });
+  const listJson = JSON.parse(listRes.stdout);
+  assert.equal(listJson.length, 5);
+
+  const cfgRes = await execFileAsync(
+    process.execPath,
+    [CLI_PATH, "nexus-config", "--harness", "claude", "--mode", "nexus-auto"],
+    { cwd: ROOT_DIR }
+  );
+  assert.match(cfgRes.stdout, /nexus claude/);
+
+  const raceRes = await execFileAsync(
+    process.execPath,
+    [CLI_PATH, "race", "webhook-idempotency", "--replay", "--json"],
+    { cwd: ROOT_DIR }
+  );
+  const raceJson = JSON.parse(raceRes.stdout);
+  assert.equal(raceJson.cegisRoundsUsed, 2);
+  assert.equal(raceJson.winner.passedAll, true);
+  assert.equal(raceJson.winner.totalTestsPassed, 5);
+});
