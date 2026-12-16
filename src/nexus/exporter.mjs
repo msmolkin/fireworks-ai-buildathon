@@ -7,7 +7,7 @@ import { FIREWORKS_DEFAULT_BASE_URL, MODELS } from "./catalog.mjs";
 export function generateNexusConfigs({
   routingMode = "open-weight",
   preferredModel = "deepseek-v4p1-flash-1017-ultrafast",
-  gatewayOrigin = "http://localhost:4173"
+  gatewayOrigin = "http://localhost:4310"
 } = {}) {
   const normalizedMode = routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
   const resolvedModelId =
@@ -19,7 +19,7 @@ export function generateNexusConfigs({
   const apiModel = modelSpec.apiModel;
   const gatewayModel =
     normalizedMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
-  const cleanOrigin = String(gatewayOrigin || "http://localhost:4173").replace(/\/+$/, "");
+  const cleanOrigin = String(gatewayOrigin || "http://localhost:4310").replace(/\/+$/, "");
 
   const claudeSettings = {
     env: {

@@ -396,6 +396,11 @@ async function injectLiveFault() {
       editorCode: nextCode,
       mutationNotice: notice,
       baselineResult: embeddedResult,
+      winner: null,
+      cegisRepair: null,
+      summaryMetrics: null,
+      selectedLaneKey: null,
+      rightTab: data.diff?.unifiedDiff ? "diff" : store.getState().rightTab,
       routeInfo: estimateLocalRoutePreview(
         nextCode,
         testCode,
@@ -849,7 +854,13 @@ function wireEvents() {
       const state = store.getState();
       store.setState({
         routingMode,
+        racePhase: state.racing ? state.racePhase : "idle",
         lanes: state.racing ? state.lanes : createDefaultLanes(routingMode),
+        cegisRepair: state.racing ? state.cegisRepair : null,
+        winner: state.racing ? state.winner : null,
+        summaryMetrics: state.racing ? state.summaryMetrics : null,
+        selectedLaneKey: state.racing ? state.selectedLaneKey : null,
+        velocity: state.racing ? state.velocity : createInitialVelocity(),
         routeInfo: estimateLocalRoutePreview(
           dom.editorCode.value,
           dom.editorTests.value,

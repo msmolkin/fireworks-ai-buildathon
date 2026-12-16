@@ -60,7 +60,7 @@ flowchart LR
 Requires **Node.js `>= 22.0.0`** (tested on Node `v26.15.0`, zero external npm dependencies).
 
 ```bash
-# 1. Start the Flashpoint Workbench & OpenAI /v1 Verification Gateway (http://localhost:4173)
+# 1. Start the Flashpoint Workbench & OpenAI /v1 Verification Gateway (http://localhost:4310)
 npm start
 
 # 2. Run the full test suite (sandbox TAP runner, Nexus router/racer/gateway, CLI)
@@ -112,10 +112,10 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 
 ## Drop-In OpenAI `/v1/chat/completions` Verification Gateway
 
-Point any OpenAI-compatible coding agent or SDK to `http://localhost:4173/v1` using virtual models `flashpoint/cegis-ultrafast` (`open-weight`) or `flashpoint/nexus-auto` (`nexus-auto`):
+Point any OpenAI-compatible coding agent or SDK to `http://localhost:4310/v1` using virtual models `flashpoint/cegis-ultrafast` (`open-weight`) or `flashpoint/nexus-auto` (`nexus-auto`):
 
 ```bash
-curl -s http://localhost:4173/v1/chat/completions \
+curl -s http://localhost:4310/v1/chat/completions \
   -H "Content-Type: application/json" \
   -D - \
   -d '{

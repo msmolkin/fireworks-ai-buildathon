@@ -225,6 +225,18 @@ export function getEffectiveExecutionMode(state) {
 }
 
 export function getSelectedPatchData(state) {
+  if (state.mutationNotice?.diff?.unifiedDiff) {
+    return {
+      key: "mutation",
+      title: `Injected live fault (line ${state.mutationNotice.lineNumber || "?"})`,
+      modelId: state.mutationNotice.description || "mutator",
+      code: "",
+      unifiedDiff: state.mutationNotice.diff.unifiedDiff,
+      diff: state.mutationNotice.diff,
+      passedAll: false
+    };
+  }
+
   const key = state.selectedLaneKey;
   if (key === "cegis_repair" && state.cegisRepair) {
     const r = state.cegisRepair;

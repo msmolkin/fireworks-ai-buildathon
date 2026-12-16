@@ -44,7 +44,7 @@ Combines open-weight Ultra-fast speed with **Fireworks Nexus Auto** (`model: "au
 
 - **Endpoint**: `https://api.fireworks.ai/inference/v1/chat/completions` (streaming SSE `stream: true`) and `GET /models` key verification (`/api/nexus/ping`).
 - **Authentication Headers**: Forwards `Authorization: Bearer <FIREWORKS_API_KEY>` and `X-Fireworks-Api-Key: <FIREWORKS_API_KEY>`. Optional `x-anthropic-api-key` and `x-openai-api-key` headers are forwarded **exclusively** when `model === "auto"`.
-- **OpenAI Verification Gateway (`/v1/models`, `/v1/chat/completions`)**: Drop-in replacement base URL (`http://localhost:4173/v1`) emitting verification telemetry headers:
+- **OpenAI Verification Gateway (`/v1/models`, `/v1/chat/completions`)**: Drop-in replacement base URL (`http://localhost:4310/v1`) emitting verification telemetry headers:
   - `x-flashpoint-winner-model`
   - `x-flashpoint-cegis-rounds`
   - `x-flashpoint-tests-passed`

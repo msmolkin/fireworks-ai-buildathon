@@ -216,7 +216,7 @@ async function serveStaticAsset(reqPath, publicDir, res) {
  * Create the Flashpoint HTTP, SSE, static workbench, and OpenAI /v1 gateway server.
  */
 export function createAppServer({
-  port = 4173,
+  port = 4310,
   scenariosModule = null,
   verifierModule = null,
   mutatorModule = null,
@@ -358,7 +358,7 @@ export function createAppServer({
 
         const candidates =
           typeof mutatorMod.listCandidateMutations === "function"
-            ? mutatorMod.listCandidateMutations(sourceCode, 5)
+            ? mutatorMod.listCandidateMutations(sourceCode, 12)
             : [];
         let chosenMutation = candidates[0] || mutatorMod.mutateCode(sourceCode);
         let baselineResult = null;
@@ -686,7 +686,7 @@ export function createAppServer({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT || 4173);
+  const port = Number(process.env.PORT || 4310);
   const server = createAppServer({ port });
   server.listen(port, "0.0.0.0", () => {
     console.log(`Flashpoint server listening on http://localhost:${port}`);

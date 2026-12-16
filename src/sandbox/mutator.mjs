@@ -66,6 +66,12 @@ const MUTATION_RULES = [
     apply: (line) => line.replace(/<=/, "<")
   },
   {
+    name: "increment-step-fault",
+    description: "Mutated counter increment (+= 1 to += 2)",
+    match: (line) => /\+=\s*1\b/.test(line),
+    apply: (line) => line.replace(/\+=\s*1\b/, "+= 2")
+  },
+  {
     name: "off-by-one-plus",
     description: "Introduced off-by-one arithmetic fault (+ 1 to + 2)",
     match: (line) => /\+\s*1\b/.test(line),
@@ -94,7 +100,7 @@ function isSkippableLine(line) {
 /**
  * Collect up to `maxCandidates` deterministic single-line semantic fault mutations.
  */
-export function listCandidateMutations(sourceCode = "", maxCandidates = 6) {
+export function listCandidateMutations(sourceCode = "", maxCandidates = 12) {
   const original = String(sourceCode);
   const lines = original.replace(/\r\n/g, "\n").split("\n");
   const candidates = [];

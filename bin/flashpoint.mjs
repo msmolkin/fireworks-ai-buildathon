@@ -47,7 +47,7 @@ Environment:
   FIREWORKS_API_KEY                 Enables live Fireworks Ultra-fast & Nexus Auto inference
   ANTHROPIC_API_KEY                 Optional upstream key forwarded only on model="auto"
   OPENAI_API_KEY                    Optional upstream key forwarded only on model="auto"
-  FLASHPOINT_GATEWAY_URL            Gateway origin for nexus-config (default: http://localhost:4173)
+  FLASHPOINT_GATEWAY_URL            Gateway origin for nexus-config (default: http://localhost:4310)
 `;
   process.stdout.write(helpText);
 }
@@ -460,7 +460,7 @@ async function handleMutate(positionals, flags) {
 
 async function handleNexusConfig(flags) {
   const { generateNexusConfigs } = await import("../src/nexus/exporter.mjs");
-  const gatewayOrigin = process.env.FLASHPOINT_GATEWAY_URL || "http://localhost:4173";
+  const gatewayOrigin = process.env.FLASHPOINT_GATEWAY_URL || "http://localhost:4310";
   const configs = generateNexusConfigs({
     routingMode: flags.mode,
     gatewayOrigin

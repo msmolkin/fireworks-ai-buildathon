@@ -309,12 +309,12 @@ test("exporter generates valid Fireworks Nexus CLI configs and gateway curl", ()
   const openCfg = generateNexusConfigs({
     routingMode: "open-weight",
     preferredModel: "deepseek-v4p1-flash-1017-ultrafast",
-    gatewayOrigin: "http://127.0.0.1:4173"
+    gatewayOrigin: "http://127.0.0.1:4310"
   });
   assert.match(openCfg.installCommand, /@fireworksai\/nexus/);
   assert.equal(openCfg.loginCommand, "nexus login");
   assert.match(openCfg.claudeCode.command, /nexus claude/);
-  assert.match(openCfg.codex.configToml, /http:\/\/127\.0\.0\.1:4173\/v1/);
+  assert.match(openCfg.codex.configToml, /http:\/\/127\.0\.0\.1:4310\/v1/);
   assert.match(openCfg.gatewayCurl, /flashpoint\/cegis-ultrafast/);
 
   const claudeParsed = JSON.parse(openCfg.claudeCode.settingsJson);
@@ -323,7 +323,7 @@ test("exporter generates valid Fireworks Nexus CLI configs and gateway curl", ()
     "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"
   );
   const openCodeParsed = JSON.parse(openCfg.openCode.configJson);
-  assert.equal(openCodeParsed.provider.flashpoint.options.baseURL, "http://127.0.0.1:4173/v1");
+  assert.equal(openCodeParsed.provider.flashpoint.options.baseURL, "http://127.0.0.1:4310/v1");
 
   const autoCfg = generateNexusConfigs({ routingMode: "nexus-auto" });
   assert.match(autoCfg.claudeCode.command, /--model auto/);

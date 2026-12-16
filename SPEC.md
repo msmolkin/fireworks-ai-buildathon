@@ -104,7 +104,7 @@ Flashpoint supports **both** Fireworks Ultrafast Buildathon model tracks via an 
 
 ## 4. Drop-In OpenAI-Compatible Verification Gateway (`/v1`)
 
-Any external coding agent, SDK, or script can point its OpenAI `baseURL` to Flashpoint (e.g., `http://localhost:4173/v1`):
+Any external coding agent, SDK, or script can point its OpenAI `baseURL` to Flashpoint (e.g., `http://localhost:4310/v1`):
 
 - **`GET /v1/models`**: Returns OpenAI-formatted model list containing:
   - `flashpoint/cegis-ultrafast` (Open-weight 2-round CEGIS verifier)

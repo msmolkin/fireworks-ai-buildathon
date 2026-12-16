@@ -188,7 +188,7 @@ body {
 /* Select & Inputs */
 .scenario-select {
   height: 34px;
-  max-width: 280px;
+  max-width: 340px;
   padding: 0 28px 0 10px;
   font-family: var(--font-sans);
   font-size: var(--text-sm);
@@ -1119,6 +1119,17 @@ button:disabled {
 
   .btn-kbd {
     display: none;
+  }
+
+  .tablist {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .tab-btn {
+    padding: 8px 11px;
+    flex: 1 1 auto;
+    text-align: center;
   }
 }
 

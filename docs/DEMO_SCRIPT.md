@@ -2,8 +2,8 @@
 
 **Total Runtime**: `2:00`  
 **Setup Before Recording**:
-- Terminal 1: `npm start` running on `http://localhost:4173` (with `FIREWORKS_API_KEY` exported for live mode, or replay badge visible if offline).
-- Browser open directly at `http://localhost:4173` (`1440x900`, zero hero banner, workbench at `y = 0`).
+- Terminal 1: `npm start` running on `http://localhost:4310` (with `FIREWORKS_API_KEY` exported for live mode, or replay badge visible if offline).
+- Browser open directly at `http://localhost:4310` (`1440x900`, zero hero banner, workbench at `y = 0`).
 - Terminal 2 ready in the repo root for CLI + `curl` commands.
 
 ---
@@ -40,7 +40,7 @@
    ./bin/flashpoint.mjs mutate /tmp/demo-target.mjs --write
    ./bin/flashpoint.mjs fix /tmp/demo-target.mjs /tmp/demo-target.test.mjs --write
    ```
-2. Run a one-line `curl` against `http://localhost:4173/v1/chat/completions` with `"model": "flashpoint/cegis-ultrafast"` and point out the `x-flashpoint-*` verification response headers (`x-flashpoint-winner-model`, `x-flashpoint-cegis-rounds`, `x-flashpoint-tests-passed`, `x-flashpoint-tok-per-sec`).
+2. Run a one-line `curl` against `http://localhost:4310/v1/chat/completions` with `"model": "flashpoint/cegis-ultrafast"` and point out the `x-flashpoint-*` verification response headers (`x-flashpoint-winner-model`, `x-flashpoint-cegis-rounds`, `x-flashpoint-tests-passed`, `x-flashpoint-tok-per-sec`).
 
 **Narration**:
 > "You can inject live semantic faults to prove the sandbox catches regressions on the spot, fix any local module and `node:test` suite from the terminal with `flashpoint fix`, or point any OpenAI-compatible agent to `/v1/chat/completions` and get verified patches back with `x-flashpoint-*` proof headers."

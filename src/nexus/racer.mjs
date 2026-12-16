@@ -66,7 +66,7 @@ export async function runSpeculativeRace({
   credentials = {},
   verifier,
   onEvent = () => {},
-  gatewayOrigin = "http://localhost:4173"
+  gatewayOrigin = "http://localhost:4310"
 } = {}) {
   if (!verifier || typeof verifier.runBaseline !== "function" || typeof verifier.verifyCandidate !== "function") {
     throw new Error("runSpeculativeRace requires a verifier with runBaseline() and verifyCandidate()");
