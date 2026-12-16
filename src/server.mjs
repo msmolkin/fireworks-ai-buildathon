@@ -275,7 +275,7 @@ export function createAppServer({
         return;
       }
 
-      // 2. Scenarios list
+      // 2. Scenarios list & single scenario lookup
       if (method === "GET" && pathname === "/api/scenarios") {
         const scenariosMod = await getScenarios();
         const rawList =
@@ -290,6 +290,21 @@ export function createAppServer({
           return item;
         });
         sendJson(res, 200, { scenarios });
+        return;
+      }
+
+      if (method === "GET" && pathname.startsWith("/api/scenarios/")) {
+        const id = decodeURIComponent(pathname.slice("/api/scenarios/".length));
+        const scenariosMod = await getScenarios();
+        const scenario =
+          typeof scenariosMod.getScenarioById === "function"
+            ? scenariosMod.getScenarioById(id)
+            : (scenariosMod.SCENARIOS || []).find((s) => s.id === id) || null;
+        if (!scenario) {
+          sendJson(res, 404, { error: `Scenario not found: ${id}` });
+          return;
+        }
+        sendJson(res, 200, { scenario });
         return;
       }
 
@@ -367,7 +382,8 @@ export function createAppServer({
           ? scenariosMod.getScenarioById(body.scenarioId)
           : null;
 
-        const headerKey = extractApiKeyFromHeaders(req, body.apiKey);
+        const bodyCreds = body.credentials && typeof body.credentials === "object" ? body.credentials : {};
+        const headerKey = extractApiKeyFromHeaders(req, body.apiKey ?? bodyCreds.apiKey);
         const apiKey =
           headerKey === "__FORCE_REPLAY__"
             ? ""
@@ -399,15 +415,21 @@ export function createAppServer({
               apiKey,
               anthropicApiKey:
                 body.anthropicApiKey ||
+                bodyCreds.anthropicApiKey ||
                 req.headers["x-anthropic-api-key"] ||
                 process.env.ANTHROPIC_API_KEY ||
                 "",
               openaiApiKey:
                 body.openaiApiKey ||
+                bodyCreds.openaiApiKey ||
                 req.headers["x-openai-api-key"] ||
                 process.env.OPENAI_API_KEY ||
                 "",
-              baseUrl: body.baseUrl || process.env.FIREWORKS_BASE_URL || FIREWORKS_DEFAULT_BASE_URL
+              baseUrl:
+                body.baseUrl ||
+                bodyCreds.baseUrl ||
+                process.env.FIREWORKS_BASE_URL ||
+                FIREWORKS_DEFAULT_BASE_URL
             },
             verifier: verifierMod,
             gatewayOrigin: getRequestOrigin(req, port),
