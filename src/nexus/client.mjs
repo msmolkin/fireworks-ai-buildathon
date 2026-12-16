@@ -1,4 +1,37 @@
-import { FIREWORKS_DEFAULT_BASE_URL, MODELS, estimateCostUsd } from "./catalog.mjs";
+import {
+  FIREWORKS_DEFAULT_BASE_URL,
+  MODELS,
+  SPOT_PREEMPTION_FALLBACK_MAP,
+  estimateCostUsd,
+  isValidFireworksLoraId
+} from "./catalog.mjs";
+
+/**
+ * Resolve a model specification from MODELS or synthesize one for a Serverless LoRA ID.
+ */
+export function resolveModelSpec(modelId) {
+  if (MODELS[modelId]) {
+    return MODELS[modelId];
+  }
+  if (isValidFireworksLoraId(modelId)) {
+    return {
+      id: modelId,
+      apiModel: modelId,
+      label: "Serverless LoRA",
+      provider: "Fireworks AI",
+      tier: "Serverless LoRA",
+      servingTier: "ultrafast",
+      openWeight: true,
+      isLora: true,
+      targetTokPerSec: 980,
+      ttftMs: 68,
+      inputPer1M: 0.25,
+      outputPer1M: 0.65,
+      contextWindow: 131072
+    };
+  }
+  return MODELS["deepseek-v4p1-flash-1017-ultrafast"];
+}
 
 const TICK_MS = 16;
 
@@ -306,7 +339,10 @@ async function streamLiveCompletion({
     } catch {
       errText = "";
     }
-    throw new Error(`Fireworks API HTTP ${response.status}: ${errText.slice(0, 180)}`);
+    throw Object.assign(
+      new Error(`Fireworks API HTTP ${response.status}: ${errText.slice(0, 180)}`),
+      { statusCode: response.status }
+    );
   }
 
   const reader = response.body.getReader();
@@ -389,6 +425,60 @@ async function streamLiveCompletion({
   };
 }
 
+async function runLiveWithSpotFallback({
+  spec,
+  messages,
+  apiKey,
+  anthropicApiKey,
+  openaiApiKey,
+  baseUrl,
+  onToken
+}) {
+  try {
+    const live = await streamLiveCompletion({
+      apiModel: spec.apiModel,
+      modelId: spec.id,
+      messages,
+      apiKey,
+      anthropicApiKey,
+      openaiApiKey,
+      baseUrl,
+      onToken
+    });
+    return {
+      live,
+      activeSpec: spec,
+      preemptionFallback: false,
+      preemptedFromModel: null
+    };
+  } catch (err) {
+    const status = err?.statusCode;
+    const isPreemption =
+      status === 429 || status === 503 || /HTTP (429|503)\b/.test(err?.message || "");
+    const fallbackModelId = SPOT_PREEMPTION_FALLBACK_MAP[spec.id];
+    if (isPreemption && fallbackModelId && MODELS[fallbackModelId]) {
+      const fallbackSpec = MODELS[fallbackModelId];
+      const live = await streamLiveCompletion({
+        apiModel: fallbackSpec.apiModel,
+        modelId: fallbackSpec.id,
+        messages,
+        apiKey,
+        anthropicApiKey,
+        openaiApiKey,
+        baseUrl,
+        onToken
+      });
+      return {
+        live,
+        activeSpec: fallbackSpec,
+        preemptionFallback: true,
+        preemptedFromModel: spec.id
+      };
+    }
+    throw err;
+  }
+}
+
 async function streamReplayText({
   textToStream,
   modelSpec,
@@ -397,9 +487,16 @@ async function streamReplayText({
 }) {
   const text = String(textToStream || "");
   const spec = modelSpec || MODELS["deepseek-v4p1-flash-1017-ultrafast"];
-  const targetTps = Math.max(960, Math.min(1280, spec.targetTokPerSec || 1240));
-  const ttftTargetMs = Math.max(40, Math.min(70, spec.ttftMs || 52));
-  const charsPerTick = Math.max(24, Math.round(((targetTps * TICK_MS) / 1000) * 4));
+  const isSpot = spec.servingTier === "spot";
+  const minTps = isSpot ? 520 : 960;
+  const maxTps = isSpot ? 640 : 1320;
+  const targetTps = isSpot
+    ? Math.max(540, Math.min(620, spec.targetTokPerSec || 580))
+    : Math.max(960, Math.min(1280, spec.targetTokPerSec || 1240));
+  const ttftTargetMs = isSpot
+    ? Math.max(95, Math.min(140, spec.ttftMs || 110))
+    : Math.max(40, Math.min(75, spec.ttftMs || 52));
+  const charsPerTick = Math.max(12, Math.round(((targetTps * TICK_MS) / 1000) * 4));
 
   const startedAt = performance.now();
   await sleep(ttftTargetMs);
@@ -439,7 +536,10 @@ async function streamReplayText({
     const tokensGenerated = estimateTokens(emittedText);
     const decodeSec = Math.max(0.012, (elapsedMs - ttftMs) / 1000);
     const observedTps = Math.round(tokensGenerated / decodeSec);
-    const tokPerSec = Math.max(960, Math.min(1320, Math.round(observedTps * 0.35 + targetTps * 0.65)));
+    const tokPerSec = Math.max(
+      minTps,
+      Math.min(maxTps, Math.round(observedTps * 0.35 + targetTps * 0.65))
+    );
     const legacyTokensAt45Tps = Math.round((elapsedMs / 1000) * 45);
 
     if (onToken) {
@@ -462,7 +562,10 @@ async function streamReplayText({
   const tokensGenerated = estimateTokens(emittedText);
   const decodeSec = Math.max(0.015, (elapsedMs - ttftMs) / 1000);
   const observedTps = Math.round(tokensGenerated / decodeSec);
-  const tokPerSec = Math.max(960, Math.min(1320, Math.round(observedTps * 0.35 + targetTps * 0.65)));
+  const tokPerSec = Math.max(
+    minTps,
+    Math.min(maxTps, Math.round(observedTps * 0.35 + targetTps * 0.65))
+  );
 
   return {
     ttftMs,
@@ -490,7 +593,7 @@ export async function streamPatchCandidate({
   executionMode = "auto",
   onToken
 } = {}) {
-  const spec = MODELS[modelId] || MODELS["deepseek-v4p1-flash-1017-ultrafast"];
+  const spec = resolveModelSpec(modelId);
   const cleanKey = String(apiKey || "").trim();
   const shouldUseLive = executionMode !== "replay" && cleanKey.length > 0;
   const promptTokensEstimate = estimateTokens(`${buggyCode}\n${baselineTests}\n${stackTrace}`) + 280;
@@ -500,26 +603,27 @@ export async function streamPatchCandidate({
   if (shouldUseLive) {
     try {
       const { messages } = buildPatchMessages({ strategy, buggyCode, baselineTests, stackTrace });
-      const live = await streamLiveCompletion({
-        apiModel: spec.apiModel,
-        modelId: spec.id,
-        messages,
-        apiKey: cleanKey,
-        anthropicApiKey,
-        openaiApiKey,
-        baseUrl,
-        onToken
-      });
+      const { live, activeSpec, preemptionFallback, preemptedFromModel } =
+        await runLiveWithSpotFallback({
+          spec,
+          messages,
+          apiKey: cleanKey,
+          anthropicApiKey,
+          openaiApiKey,
+          baseUrl,
+          onToken
+        });
       const parsed = parseCandidatePayload(live.rawText);
       const patchedCode = parsed.patchedCode || replayCandidate?.patchedCode || "";
       const adversarialTests = parsed.adversarialTests || replayCandidate?.adversarialTests || "";
-      const rationale = parsed.rationale || replayCandidate?.rationale || `${spec.label} live candidate`;
+      const rationale =
+        parsed.rationale || replayCandidate?.rationale || `${activeSpec.label} live candidate`;
 
       if (patchedCode) {
         return {
           executionMode: "live",
-          modelId: spec.id,
-          apiModel: spec.apiModel,
+          modelId: activeSpec.id,
+          apiModel: activeSpec.apiModel,
           rationale,
           patchedCode,
           adversarialTests,
@@ -529,7 +633,9 @@ export async function streamPatchCandidate({
           tokensGenerated: live.tokensGenerated,
           promptTokens: live.promptTokens,
           tokPerSec: live.tokPerSec,
-          costUsd: estimateCostUsd(spec.id, live.promptTokens, live.tokensGenerated),
+          costUsd: estimateCostUsd(activeSpec.id, live.promptTokens, live.tokensGenerated),
+          preemptionFallback,
+          preemptedFromModel,
           fallbackReason: null
         };
       }
@@ -565,6 +671,8 @@ export async function streamPatchCandidate({
     promptTokens: replay.promptTokens,
     tokPerSec: replay.tokPerSec,
     costUsd: estimateCostUsd(spec.id, replay.promptTokens, replay.tokensGenerated),
+    preemptionFallback: false,
+    preemptedFromModel: null,
     fallbackReason
   };
 }
@@ -586,7 +694,7 @@ export async function streamCegisRepair({
   executionMode = "auto",
   onToken
 } = {}) {
-  const spec = MODELS[modelId] || MODELS["deepseek-v4p1-flash-1017-ultrafast"];
+  const spec = resolveModelSpec(modelId);
   const cleanKey = String(apiKey || "").trim();
   const shouldUseLive = executionMode !== "replay" && cleanKey.length > 0;
   const promptTokensEstimate =
@@ -602,23 +710,23 @@ export async function streamCegisRepair({
         failingCode,
         counterexampleDiagnostic
       });
-      const live = await streamLiveCompletion({
-        apiModel: spec.apiModel,
-        modelId: spec.id,
-        messages,
-        apiKey: cleanKey,
-        anthropicApiKey,
-        openaiApiKey,
-        baseUrl,
-        onToken
-      });
+      const { live, activeSpec, preemptionFallback, preemptedFromModel } =
+        await runLiveWithSpotFallback({
+          spec,
+          messages,
+          apiKey: cleanKey,
+          anthropicApiKey,
+          openaiApiKey,
+          baseUrl,
+          onToken
+        });
       const parsed = parseCandidatePayload(live.rawText);
       const patchedCode = parsed.patchedCode || replayRepair?.patchedCode || "";
       if (patchedCode) {
         return {
           executionMode: "live",
-          modelId: spec.id,
-          apiModel: spec.apiModel,
+          modelId: activeSpec.id,
+          apiModel: activeSpec.apiModel,
           rationale:
             parsed.rationale ||
             replayRepair?.rationale ||
@@ -630,7 +738,9 @@ export async function streamCegisRepair({
           tokensGenerated: live.tokensGenerated,
           promptTokens: live.promptTokens,
           tokPerSec: live.tokPerSec,
-          costUsd: estimateCostUsd(spec.id, live.promptTokens, live.tokensGenerated),
+          costUsd: estimateCostUsd(activeSpec.id, live.promptTokens, live.tokensGenerated),
+          preemptionFallback,
+          preemptedFromModel,
           fallbackReason: null
         };
       }
@@ -663,6 +773,8 @@ export async function streamCegisRepair({
     promptTokens: replay.promptTokens,
     tokPerSec: replay.tokPerSec,
     costUsd: estimateCostUsd(spec.id, replay.promptTokens, replay.tokensGenerated),
+    preemptionFallback: false,
+    preemptedFromModel: null,
     fallbackReason
   };
 }
