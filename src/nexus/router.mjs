@@ -1,4 +1,6 @@
-import { MODELS, STRATEGIES } from "./catalog.mjs";
+import { MODELS, STRATEGIES, estimateCostUsd } from "./catalog.mjs";
+
+export const NEXUS_AUTO_ESCALATION_THRESHOLD = 70;
 
 const SIGNAL_RULES = [
   {
@@ -136,10 +138,81 @@ export function routeIncident({
       ? `Complexity ${complexity.score}/100 (${signalSummary}). Nexus Auto routes deep hardening via model "auto" while pinning surgical, adversarial breaker, and Round-2 CEGIS repair to Ultra-fast open-weight routers.`
       : `Complexity ${complexity.score}/100 (${signalSummary}). Open-weight only track fans out across DeepSeek V4.1 Flash Ultra-fast, Kimi K3.1 Pro Ultra-fast, and GLM Fast Latest with DeepSeek V4.1 Flash reserved for Round-2 CEGIS micro-repair.`;
 
+  const escalatedToFrontier =
+    normalizedMode === "nexus-auto" && complexity.score >= NEXUS_AUTO_ESCALATION_THRESHOLD;
+  const openWeightTokenSharePct =
+    normalizedMode === "open-weight" ? 100 : escalatedToFrontier ? 74 : 100;
+
+  const autoResolutionLabel =
+    normalizedMode === "open-weight"
+      ? "Pinned 100% open-weight (zero closed-model calls)"
+      : escalatedToFrontier
+        ? 'Escalates Lane B via model "auto" (score >= 70 concurrency/rollback risk)'
+        : 'Kept 100% open-weight by model "auto" (score < 70 threshold, $0 frontier spend)';
+
+  const promptTokens = complexity.estimatedPromptTokens;
+  // 1850 total completion tokens split across 4 calls with Lane B at 26% (481) -> 74% open-weight
+  const laneCompletionTokens = {
+    surgical: 470,
+    hardened: 481,
+    adversarial: 499,
+    cegis_repair: 400
+  };
+  const totalCompletionTokens = 1850;
+
+  const estimateTrackCost = (laneBModelId) =>
+    Number(
+      (
+        estimateCostUsd(
+          "deepseek-v4p1-flash-1017-ultrafast",
+          promptTokens,
+          laneCompletionTokens.surgical
+        ) +
+        estimateCostUsd(laneBModelId, promptTokens, laneCompletionTokens.hardened) +
+        estimateCostUsd("glm-fast-latest", promptTokens, laneCompletionTokens.adversarial) +
+        estimateCostUsd(
+          "deepseek-v4p1-flash-1017-ultrafast",
+          promptTokens,
+          laneCompletionTokens.cegis_repair
+        )
+      ).toFixed(6)
+    );
+
+  const estimatedOpenWeightCostUsd = estimateTrackCost("kimi-k3p1-pro-ultrafast");
+  const estimatedTrackCostUsd = escalatedToFrontier
+    ? estimateTrackCost("auto")
+    : estimatedOpenWeightCostUsd;
+  const estimatedFrontierCostUsd = estimateCostUsd(
+    "frontier-45tps",
+    promptTokens,
+    totalCompletionTokens
+  );
+  const estimatedSavingsPct =
+    estimatedFrontierCostUsd > 0
+      ? Number(
+          (
+            ((estimatedFrontierCostUsd - estimatedTrackCostUsd) / estimatedFrontierCostUsd) *
+            100
+          ).toFixed(1)
+        )
+      : 0;
+
+  const nexusDecision = {
+    threshold: NEXUS_AUTO_ESCALATION_THRESHOLD,
+    escalatedToFrontier,
+    openWeightTokenSharePct,
+    autoResolutionLabel,
+    estimatedTrackCostUsd,
+    estimatedOpenWeightCostUsd,
+    estimatedFrontierCostUsd,
+    estimatedSavingsPct
+  };
+
   return {
     routingMode: normalizedMode,
     complexity,
     lanes,
-    rationale
+    rationale,
+    nexusDecision
   };
 }
