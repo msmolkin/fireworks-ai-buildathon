@@ -1,5 +1,9 @@
 import { pathToFileURL } from "node:url";
-import { compareAgainstFrontier, estimateCostUsd } from "../nexus/catalog.mjs";
+import {
+  compareAgainstFrontier,
+  estimateCostUsd,
+  isValidFireworksLoraId
+} from "../nexus/catalog.mjs";
 import { runSpeculativeRace } from "../nexus/racer.mjs";
 import { routeIncident } from "../nexus/router.mjs";
 import { listCandidateMutations, mutateCode } from "../sandbox/mutator.mjs";
@@ -37,6 +41,15 @@ export const MCP_TOOLS = Object.freeze([
           type: "string",
           enum: ["open-weight", "nexus-auto"],
           description: "Fireworks Nexus routing track (default: open-weight)."
+        },
+        servingTier: {
+          type: "string",
+          enum: ["ultrafast", "spot"],
+          description: "Fireworks serving tier: ultrafast or 50%-off spot CI (default: ultrafast)."
+        },
+        loraModel: {
+          type: "string",
+          description: "Optional Serverless LoRA adapter ID (accounts/<org>/models/<adapter>) for Lane A."
         },
         executionMode: {
           type: "string",
@@ -118,6 +131,15 @@ export const MCP_TOOLS = Object.freeze([
           type: "string",
           enum: ["open-weight", "nexus-auto"],
           description: "Routing track (default: open-weight)."
+        },
+        servingTier: {
+          type: "string",
+          enum: ["ultrafast", "spot"],
+          description: "Fireworks serving tier: ultrafast or 50%-off spot CI (default: ultrafast)."
+        },
+        loraModel: {
+          type: "string",
+          description: "Optional Serverless LoRA adapter ID (accounts/<org>/models/<adapter>) for Lane A."
         }
       },
       required: ["buggyCode"],
@@ -134,8 +156,33 @@ function resolveDeps(deps = {}) {
     router: deps.router || { routeIncident },
     racer: deps.racer || { runSpeculativeRace },
     synthesizer: deps.synthesizer || { synthesizeOfflineCandidates },
-    catalog: deps.catalog || { compareAgainstFrontier, estimateCostUsd }
+    catalog: deps.catalog || { compareAgainstFrontier, estimateCostUsd, isValidFireworksLoraId }
   };
+}
+
+function resolveServingAndLoraArgs(args = {}, resolved) {
+  const rawTier = args.servingTier;
+  if (
+    rawTier !== undefined &&
+    rawTier !== null &&
+    rawTier !== "" &&
+    rawTier !== "ultrafast" &&
+    rawTier !== "spot"
+  ) {
+    throw new Error(`Invalid servingTier "${rawTier}". Expected "ultrafast" or "spot".`);
+  }
+  const servingTier = rawTier === "spot" ? "spot" : "ultrafast";
+
+  const rawLora =
+    args.loraModel === undefined || args.loraModel === null ? "" : String(args.loraModel).trim();
+  const checkLora = resolved?.catalog?.isValidFireworksLoraId || isValidFireworksLoraId;
+  if (rawLora && !checkLora(rawLora)) {
+    throw new Error(
+      `Invalid loraModel "${rawLora}". Expected "accounts/<org>/models/<adapter>".`
+    );
+  }
+
+  return { servingTier, loraModel: rawLora };
 }
 
 function formatToolResult(payload, isError = false) {
@@ -163,6 +210,7 @@ function makeJsonRpcError(id, code, message, data) {
 }
 
 async function executeCegisFix(args, resolved) {
+  const { servingTier, loraModel } = resolveServingAndLoraArgs(args, resolved);
   const scenarioId = typeof args.scenarioId === "string" ? args.scenarioId.trim() : "";
   const hasCustomCode = Boolean(
     String(args.buggyCode || "").trim() && String(args.baselineTests || "").trim()
@@ -213,20 +261,28 @@ async function executeCegisFix(args, resolved) {
     baselineTests: args.baselineTests,
     stackTrace: args.stackTrace,
     routingMode: args.routingMode || "open-weight",
+    servingTier,
+    loraModel,
     executionMode: requestedExecutionMode,
     credentials: {
       apiKey: process.env.FIREWORKS_API_KEY || "",
       anthropicApiKey: process.env.ANTHROPIC_API_KEY || "",
       openaiApiKey: process.env.OPENAI_API_KEY || "",
-      baseUrl: process.env.FIREWORKS_BASE_URL
+      baseUrl: process.env.FIREWORKS_BASE_URL,
+      loraModel: loraModel || process.env.FIREWORKS_LORA_ADAPTER || ""
     },
     verifier: resolved.verifier
   });
 
   const winner = raceResult.winner || {};
+  const resolvedServingTier = raceResult.servingTier || servingTier;
+  const resolvedLoraAdapter = raceResult.loraAdapter ?? (loraModel || null);
+
   return {
     scenarioId: raceResult.scenarioId,
     routingMode: raceResult.routingMode,
+    servingTier: resolvedServingTier,
+    loraAdapter: resolvedLoraAdapter,
     executionMode: raceResult.executionMode,
     cegisRoundsUsed: raceResult.cegisRoundsUsed,
     counterexamplesCaught: raceResult.counterexamplesCaught,
@@ -243,6 +299,30 @@ async function executeCegisFix(args, resolved) {
       totalTestsPassed: winner.totalTestsPassed ?? 0,
       totalTestsRun: winner.totalTestsRun ?? 0
     },
+    ...(raceResult.cegisRepair
+      ? {
+          cegisRepair: {
+            lane: raceResult.cegisRepair.lane,
+            strategy: raceResult.cegisRepair.strategy,
+            round: raceResult.cegisRepair.round,
+            modelId: raceResult.cegisRepair.modelId,
+            apiModel: raceResult.cegisRepair.apiModel,
+            rationale: raceResult.cegisRepair.rationale,
+            counterexampleCaught: raceResult.cegisRepair.counterexampleCaught,
+            beforeScore: raceResult.cegisRepair.beforeScore,
+            afterScore: raceResult.cegisRepair.afterScore,
+            passedBaseline: Boolean(raceResult.cegisRepair.passedBaseline),
+            passedAdversarial: Boolean(raceResult.cegisRepair.passedAdversarial),
+            passedAll: Boolean(raceResult.cegisRepair.passedAll),
+            totalTestsPassed: raceResult.cegisRepair.totalTestsPassed ?? 0,
+            totalTestsRun: raceResult.cegisRepair.totalTestsRun ?? 0,
+            unifiedDiff:
+              raceResult.cegisRepair.unifiedDiff ||
+              raceResult.cegisRepair.diff?.unifiedDiff ||
+              ""
+          }
+        }
+      : {}),
     unifiedDiff: winner.diff?.unifiedDiff || winner.unifiedDiff || "",
     patchedCode: winner.patchedCode || "",
     summaryMetrics: raceResult.summaryMetrics,
@@ -251,7 +331,8 @@ async function executeCegisFix(args, resolved) {
       passedCount: raceResult.baseline?.passedCount ?? 0,
       failedCount: raceResult.baseline?.failedCount ?? 0,
       totalCount: raceResult.baseline?.totalCount ?? 0
-    }
+    },
+    attestation: raceResult.attestation || null
   };
 }
 
@@ -329,11 +410,15 @@ function executeNexusRoute(args, resolved) {
     throw new Error("flashpoint_nexus_route requires a string `buggyCode` argument.");
   }
 
+  const { servingTier, loraModel } = resolveServingAndLoraArgs(args, resolved);
+
   const route = resolved.router.routeIncident({
     buggyCode: args.buggyCode,
     baselineTests: args.baselineTests || "",
     stackTrace: args.stackTrace || "",
-    routingMode: args.routingMode || "open-weight"
+    routingMode: args.routingMode || "open-weight",
+    servingTier,
+    loraModel
   });
 
   const promptTokens = route.complexity?.estimatedPromptTokens || 320;
@@ -355,9 +440,12 @@ function executeNexusRoute(args, resolved) {
 
   return {
     routingMode: route.routingMode,
+    servingTier: route.servingTier || servingTier,
+    loraAdapter: route.loraAdapter ?? (loraModel || null),
     complexity: route.complexity,
     lanes: route.lanes,
     rationale: route.rationale,
+    nexusDecision: route.nexusDecision,
     costComparison
   };
 }

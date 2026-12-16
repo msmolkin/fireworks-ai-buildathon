@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { MODELS } from "../src/contracts.mjs";
+import { createVerificationAttestation } from "../src/nexus/attestation.mjs";
 
 const VALID_MODES = new Set(["open-weight", "nexus-auto"]);
 const VALID_TIERS = new Set(["ultrafast", "spot"]);
@@ -43,7 +43,7 @@ Commands:
   mcp
       Start the native Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.
 
-  nexus-config [--harness claude|codex|opencode|mcp|all] [--mode open-weight|nexus-auto] [--json]
+  nexus-config [--harness claude|codex|opencode|mcp|all] [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--json]
       Print ready-to-run Fireworks Nexus CLI commands, MCP setup, and coding-agent configs.
 
 Options:
@@ -436,80 +436,6 @@ async function handleRace(positionals, flags) {
   }
 }
 
-function sha256Hex(value) {
-  return crypto
-    .createHash("sha256")
-    .update(String(value ?? ""), "utf8")
-    .digest("hex");
-}
-
-function buildAttestationReceipt({
-  scenarioId = "custom",
-  routingMode = "open-weight",
-  executionMode = "replay",
-  buggyCode = "",
-  baselineTests = "",
-  result = {}
-}) {
-  if (result?.attestation?.digests?.bundleSha256) {
-    return result.attestation;
-  }
-
-  const winner = result?.winner || null;
-  const cegisRoundsUsed = result?.cegisRoundsUsed ?? 1;
-  const counterexamplesCaught = result?.counterexamplesCaught ?? 0;
-  const verifiedPatch = winner?.patchedCode || winner?.repairedCode || "";
-
-  const buggyCodeSha256 = sha256Hex(buggyCode);
-  const baselineTestsSha256 = sha256Hex(baselineTests);
-  const verifiedPatchSha256 = sha256Hex(verifiedPatch);
-  const winnerSummary = {
-    strategy: winner?.strategy || null,
-    modelId: winner?.modelId || null,
-    apiModel: winner?.apiModel || null,
-    testsPassed: winner?.totalTestsPassed ?? 0,
-    testsRun: winner?.totalTestsRun ?? 0
-  };
-  const verified = Boolean(winner?.passedAll);
-
-  const canonicalBundle = JSON.stringify({
-    schemaVersion: "1.0",
-    scenarioId,
-    routingMode,
-    executionMode,
-    cegisRoundsUsed,
-    counterexamplesCaught,
-    verified,
-    winner: winnerSummary,
-    digests: {
-      buggyCodeSha256,
-      baselineTestsSha256,
-      verifiedPatchSha256
-    }
-  });
-  const bundleSha256 = sha256Hex(canonicalBundle);
-
-  return {
-    schemaVersion: "1.0",
-    attestationId: `fp_att_${bundleSha256.slice(0, 16)}`,
-    timestamp: new Date().toISOString(),
-    scenarioId,
-    routingMode,
-    executionMode,
-    cegisRoundsUsed,
-    counterexamplesCaught,
-    verified,
-    winner: winnerSummary,
-    digests: {
-      buggyCodeSha256,
-      baselineTestsSha256,
-      verifiedPatchSha256,
-      bundleSha256
-    },
-    metrics: result?.summaryMetrics || {}
-  };
-}
-
 function normalizeLocalTests(absTarget, rawTestCode) {
   const targetBase = path.basename(absTarget).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return rawTestCode.replace(
@@ -522,7 +448,9 @@ async function handleFix(positionals, flags) {
   const targetFile = positionals[1];
   const testFile = positionals[2];
   if (!targetFile || !testFile) {
-    throw new Error("Usage: flashpoint fix <targetFile> <testFile> [--mode open-weight|nexus-auto] [--replay] [--write]");
+    throw new Error(
+      "Usage: flashpoint fix <targetFile> <testFile> [--mode open-weight|nexus-auto] [--tier ultrafast|spot] [--lora <accounts/.../models/...>] [--replay] [--write]"
+    );
   }
 
   const absTarget = path.resolve(process.cwd(), targetFile);
@@ -535,11 +463,6 @@ async function handleFix(positionals, flags) {
   const normalizedTests = normalizeLocalTests(absTarget, rawTestCode);
 
   const executionMode = flags.replay ? "replay" : "auto";
-  if (executionMode !== "replay" && !process.env.FIREWORKS_API_KEY) {
-    throw new Error(
-      "FIREWORKS_API_KEY is required to run `flashpoint fix` against arbitrary local files (or pass --replay for scenario demonstrations)."
-    );
-  }
 
   const { routeInfo, baselineInfo, result } = await runRaceWithCollector({
     scenario: null,
@@ -688,14 +611,26 @@ async function handleCi(positionals, flags) {
   const resolvedLora = result?.loraModel || routeInfo?.nexusDecision?.loraAdapter || flags.lora || "";
   const securityAdvisory = routeInfo?.nexusDecision?.securityAdvisory || "";
 
-  const attestation = buildAttestationReceipt({
-    scenarioId,
-    routingMode: routeInfo?.routingMode || flags.mode,
-    executionMode: resolvedExecutionMode,
-    buggyCode,
-    baselineTests,
-    result
-  });
+  const hasMatchingAttestation =
+    Boolean(result?.attestation?.digests?.bundleSha256) &&
+    result.attestation.servingTier === resolvedTier &&
+    (result.attestation.loraAdapter ?? null) === (resolvedLora || null);
+
+  const attestation = hasMatchingAttestation
+    ? result.attestation
+    : createVerificationAttestation({
+        scenarioId,
+        routingMode: routeInfo?.routingMode || flags.mode,
+        executionMode: resolvedExecutionMode,
+        servingTier: resolvedTier,
+        loraAdapter: resolvedLora || null,
+        buggyCode,
+        baselineTests,
+        winner: result?.winner || null,
+        cegisRoundsUsed: result?.cegisRoundsUsed ?? 1,
+        counterexamplesCaught: result?.counterexamplesCaught ?? 0,
+        summaryMetrics: result?.summaryMetrics || {}
+      });
 
   if (flags.attest) {
     const absAttest = path.resolve(process.cwd(), flags.attest);
@@ -768,6 +703,8 @@ async function handleNexusConfig(flags) {
   const gatewayOrigin = process.env.FLASHPOINT_GATEWAY_URL || "http://localhost:4310";
   const configs = generateNexusConfigs({
     routingMode: flags.mode,
+    servingTier: flags.tier,
+    loraModel: flags.lora,
     gatewayOrigin
   });
 
@@ -795,7 +732,9 @@ async function handleNexusConfig(flags) {
   }
 
   const sections = [];
-  sections.push(`=== Fireworks Nexus CLI & Gateway Config (mode: ${flags.mode}) ===`);
+  sections.push(
+    `=== Fireworks Nexus CLI & Gateway Config (mode: ${flags.mode}, tier: ${flags.tier}${flags.lora ? `, lora: ${flags.lora}` : ""}) ===`
+  );
   sections.push(`Install: ${configs.installCommand}`);
   sections.push(`Auth:    ${configs.loginCommand}`);
 
