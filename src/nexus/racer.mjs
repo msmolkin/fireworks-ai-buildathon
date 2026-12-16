@@ -261,6 +261,9 @@ export async function runSpeculativeRace({
         executionMode: gen.executionMode,
         preemptionFallback: Boolean(gen.preemptionFallback),
         preemptedFromModel: gen.preemptedFromModel || null,
+        autoRouterFallback: Boolean(gen.autoRouterFallback),
+        autoFallbackFromModel: gen.autoFallbackFromModel || null,
+        liveFallback: Boolean(gen.liveFallback),
         fallbackReason: gen.fallbackReason
       };
 
@@ -369,6 +372,9 @@ export async function runSpeculativeRace({
       executionMode: repairGen.executionMode,
       preemptionFallback: Boolean(repairGen.preemptionFallback),
       preemptedFromModel: repairGen.preemptedFromModel || null,
+      autoRouterFallback: Boolean(repairGen.autoRouterFallback),
+      autoFallbackFromModel: repairGen.autoFallbackFromModel || null,
+      liveFallback: Boolean(repairGen.liveFallback),
       fallbackReason: repairGen.fallbackReason
     };
 
@@ -420,9 +426,18 @@ export async function runSpeculativeRace({
     peakTokPerSec
   };
 
-  const actualExecutionMode =
-    lanesList.some((l) => l.executionMode === "live") || cegisRepair?.executionMode === "live"
-      ? "live"
+  const anyLiveSucceeded =
+    lanesList.some((l) => l.executionMode === "live") || cegisRepair?.executionMode === "live";
+  const fallbackReasons = [
+    ...new Set(
+      [...lanesList.map((l) => l.fallbackReason), cegisRepair?.fallbackReason].filter(Boolean)
+    )
+  ];
+  const liveFallback = resolvedExecutionMode === "live" && fallbackReasons.length > 0;
+  const actualExecutionMode = anyLiveSucceeded
+    ? "live"
+    : liveFallback
+      ? "replay-fallback"
       : "replay";
 
   const nexusConfig = generateNexusConfigs({
@@ -453,6 +468,8 @@ export async function runSpeculativeRace({
     servingTier: route.servingTier,
     loraAdapter: route.loraAdapter,
     executionMode: actualExecutionMode,
+    liveFallback,
+    fallbackReasons,
     route,
     baseline,
     winner,

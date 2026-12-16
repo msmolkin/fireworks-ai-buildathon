@@ -34,6 +34,7 @@ const EXPOSE_HEADERS = [
   "x-flashpoint-tok-per-sec",
   "x-flashpoint-cost-saved-pct",
   "x-flashpoint-execution-mode",
+  "x-flashpoint-fallback-reason",
   "x-flashpoint-serving-tier",
   "x-flashpoint-lora-adapter",
   "x-flashpoint-attestation-sha256"
@@ -226,6 +227,11 @@ function buildFlashpointHeaders(raceResult) {
   if (raceResult.loraAdapter) {
     headers["x-flashpoint-lora-adapter"] = String(raceResult.loraAdapter);
   }
+  if (Array.isArray(raceResult.fallbackReasons) && raceResult.fallbackReasons.length > 0) {
+    headers["x-flashpoint-fallback-reason"] = String(raceResult.fallbackReasons[0])
+      .replace(/[\r\n]+/g, " ")
+      .slice(0, 240);
+  }
   return headers;
 }
 
@@ -238,6 +244,10 @@ function buildFlashpointMeta(raceResult) {
     servingTier: raceResult.servingTier || "ultrafast",
     loraAdapter: raceResult.loraAdapter || null,
     executionMode: raceResult.executionMode,
+    liveFallback: Boolean(raceResult.liveFallback),
+    ...(Array.isArray(raceResult.fallbackReasons) && raceResult.fallbackReasons.length > 0
+      ? { fallbackReasons: raceResult.fallbackReasons }
+      : {}),
     cegisRoundsUsed: raceResult.cegisRoundsUsed,
     counterexamplesCaught: raceResult.counterexamplesCaught,
     winnerModel: winner.modelId,

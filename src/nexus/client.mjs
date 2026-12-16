@@ -460,12 +460,15 @@ async function runLiveWithSpotFallback({
       live,
       activeSpec: spec,
       preemptionFallback: false,
-      preemptedFromModel: null
+      preemptedFromModel: null,
+      autoRouterFallback: false,
+      autoFallbackFromModel: null
     };
   } catch (err) {
     const status = err?.statusCode;
+    const errMsg = err?.message || "";
     const isPreemption =
-      status === 429 || status === 503 || /HTTP (429|503)\b/.test(err?.message || "");
+      status === 429 || status === 503 || /HTTP (429|503)\b/.test(errMsg);
     const fallbackModelId = SPOT_PREEMPTION_FALLBACK_MAP[spec.id];
     if (isPreemption && fallbackModelId && MODELS[fallbackModelId]) {
       const fallbackSpec = MODELS[fallbackModelId];
@@ -483,9 +486,36 @@ async function runLiveWithSpotFallback({
         live,
         activeSpec: fallbackSpec,
         preemptionFallback: true,
-        preemptedFromModel: spec.id
+        preemptedFromModel: spec.id,
+        autoRouterFallback: false,
+        autoFallbackFromModel: null
       };
     }
+
+    const isModelUnavailable =
+      status === 403 || status === 404 || /HTTP (403|404)\b/.test(errMsg);
+    if (isModelUnavailable && spec.id !== "auto" && spec.apiModel !== "auto" && MODELS.auto) {
+      const autoSpec = MODELS.auto;
+      const live = await streamLiveCompletion({
+        apiModel: autoSpec.apiModel,
+        modelId: autoSpec.id,
+        messages,
+        apiKey,
+        anthropicApiKey,
+        openaiApiKey,
+        baseUrl,
+        onToken
+      });
+      return {
+        live,
+        activeSpec: autoSpec,
+        preemptionFallback: false,
+        preemptedFromModel: null,
+        autoRouterFallback: true,
+        autoFallbackFromModel: spec.id
+      };
+    }
+
     throw err;
   }
 }
@@ -614,16 +644,22 @@ export async function streamPatchCandidate({
   if (shouldUseLive) {
     try {
       const { messages } = buildPatchMessages({ strategy, buggyCode, baselineTests, stackTrace });
-      const { live, activeSpec, preemptionFallback, preemptedFromModel } =
-        await runLiveWithSpotFallback({
-          spec,
-          messages,
-          apiKey: cleanKey,
-          anthropicApiKey,
-          openaiApiKey,
-          baseUrl,
-          onToken
-        });
+      const {
+        live,
+        activeSpec,
+        preemptionFallback,
+        preemptedFromModel,
+        autoRouterFallback,
+        autoFallbackFromModel
+      } = await runLiveWithSpotFallback({
+        spec,
+        messages,
+        apiKey: cleanKey,
+        anthropicApiKey,
+        openaiApiKey,
+        baseUrl,
+        onToken
+      });
       const parsed = parseCandidatePayload(live.rawText);
       const patchedCode = parsed.patchedCode || replayCandidate?.patchedCode || "";
       const adversarialTests = parsed.adversarialTests || replayCandidate?.adversarialTests || "";
@@ -647,6 +683,9 @@ export async function streamPatchCandidate({
           costUsd: estimateCostUsd(activeSpec.id, live.promptTokens, live.tokensGenerated),
           preemptionFallback,
           preemptedFromModel,
+          autoRouterFallback: Boolean(autoRouterFallback),
+          autoFallbackFromModel: autoFallbackFromModel || null,
+          liveFallback: false,
           fallbackReason: null
         };
       }
@@ -684,6 +723,9 @@ export async function streamPatchCandidate({
     costUsd: estimateCostUsd(spec.id, replay.promptTokens, replay.tokensGenerated),
     preemptionFallback: false,
     preemptedFromModel: null,
+    autoRouterFallback: false,
+    autoFallbackFromModel: null,
+    liveFallback: Boolean(shouldUseLive && fallbackReason),
     fallbackReason
   };
 }
@@ -721,16 +763,22 @@ export async function streamCegisRepair({
         failingCode,
         counterexampleDiagnostic
       });
-      const { live, activeSpec, preemptionFallback, preemptedFromModel } =
-        await runLiveWithSpotFallback({
-          spec,
-          messages,
-          apiKey: cleanKey,
-          anthropicApiKey,
-          openaiApiKey,
-          baseUrl,
-          onToken
-        });
+      const {
+        live,
+        activeSpec,
+        preemptionFallback,
+        preemptedFromModel,
+        autoRouterFallback,
+        autoFallbackFromModel
+      } = await runLiveWithSpotFallback({
+        spec,
+        messages,
+        apiKey: cleanKey,
+        anthropicApiKey,
+        openaiApiKey,
+        baseUrl,
+        onToken
+      });
       const parsed = parseCandidatePayload(live.rawText);
       const patchedCode = parsed.patchedCode || replayRepair?.patchedCode || "";
       if (patchedCode) {
@@ -752,6 +800,9 @@ export async function streamCegisRepair({
           costUsd: estimateCostUsd(activeSpec.id, live.promptTokens, live.tokensGenerated),
           preemptionFallback,
           preemptedFromModel,
+          autoRouterFallback: Boolean(autoRouterFallback),
+          autoFallbackFromModel: autoFallbackFromModel || null,
+          liveFallback: false,
           fallbackReason: null
         };
       }
@@ -786,6 +837,9 @@ export async function streamCegisRepair({
     costUsd: estimateCostUsd(spec.id, replay.promptTokens, replay.tokensGenerated),
     preemptionFallback: false,
     preemptedFromModel: null,
+    autoRouterFallback: false,
+    autoFallbackFromModel: null,
+    liveFallback: Boolean(shouldUseLive && fallbackReason),
     fallbackReason
   };
 }
