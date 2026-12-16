@@ -7,7 +7,7 @@ import {
   estimateLocalRoutePreview,
   getEffectiveExecutionMode,
   getSelectedPatchData
-} from "./state.mjs";
+} from "./state.mjs?v=1.2.0";
 import {
   buildV1GatewayPayload,
   renderBaselineStatus,
@@ -15,6 +15,7 @@ import {
   renderGatewayCurl,
   renderLaneMatrix,
   renderNexusConfig,
+  renderNexusRouteStrip,
   renderRoiSimulator,
   renderRouteAnalysis,
   renderScenarioSelect,
@@ -24,7 +25,7 @@ import {
   renderUnifiedDiff,
   renderV1Result,
   renderVelocityTimeline
-} from "./components.mjs";
+} from "./components.mjs?v=1.2.0";
 
 const store = createStore();
 
@@ -58,6 +59,7 @@ const dom = {
   fastTelemetry: document.getElementById("fast-telemetry"),
   legacyBar: document.getElementById("legacy-bar"),
   legacyTelemetry: document.getElementById("legacy-telemetry"),
+  nexusRouteStrip: document.getElementById("nexus-route-strip"),
   cegisRound2Banner: document.getElementById("cegis-round2-banner"),
   laneTableBody: document.getElementById("lane-table-body"),
 
@@ -163,10 +165,15 @@ function render(state) {
   dom.modeLabel.textContent =
     effectiveMode === "live" ? "Live Fireworks API" : "Recorded benchmark replay";
 
-  dom.btnRace.disabled = state.racing;
+  dom.btnRace.disabled = state.racing || state.comparingTracks;
   dom.btnRace.querySelector("span").textContent = state.racing
     ? "Racing CEGIS..."
     : "Race CEGIS patches";
+
+  document.querySelectorAll('input[name="routing-mode"]').forEach((radio) => {
+    radio.checked = radio.value === state.routingMode;
+    radio.disabled = Boolean(state.racing || state.comparingTracks);
+  });
 
   setActiveTab("left", state.leftTab);
   setActiveTab("right", state.rightTab);
@@ -183,8 +190,15 @@ function render(state) {
     },
     state.velocity
   );
+  renderNexusRouteStrip(dom.nexusRouteStrip, state);
   renderCegisRound2Banner(dom.cegisRound2Banner, state.cegisRepair, state.selectedLaneKey);
-  renderLaneMatrix(dom.laneTableBody, state.lanes, state.selectedLaneKey, state.winner);
+  renderLaneMatrix(
+    dom.laneTableBody,
+    state.lanes,
+    state.selectedLaneKey,
+    state.winner,
+    state.routeInfo
+  );
 
   const patchData = getSelectedPatchData(state);
   renderUnifiedDiff(
@@ -330,6 +344,7 @@ async function selectScenario(scenarioId) {
     attestation: null,
     summaryMetrics: null,
     selectedLaneKey: null,
+    trackComparison: { "open-weight": null, "nexus-auto": null },
     v1Result: null,
     racePhase: "idle",
     raceError: "",
@@ -352,6 +367,66 @@ async function selectScenario(scenarioId) {
       done: false
     }
   });
+
+  syncNexusRoute(state.routingMode);
+}
+
+let routeSyncTimer = null;
+
+async function syncNexusRoute(routingModeOverride) {
+  const state = store.getState();
+  const routingMode = routingModeOverride || state.routingMode;
+  const code = dom.editorCode.value;
+  const tests = dom.editorTests.value;
+  const stackTrace = state.stackTrace;
+
+  try {
+    const res = await fetch("/api/nexus/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        buggyCode: code,
+        baselineTests: tests,
+        stackTrace,
+        routingMode
+      })
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const latest = store.getState();
+    if (latest.routingMode !== routingMode || latest.editorCode !== code || latest.racing) {
+      return;
+    }
+
+    const nextLanes = { ...latest.lanes };
+    if (!latest.winner && data.lanes) {
+      const laneList = Array.isArray(data.lanes) ? data.lanes : Object.values(data.lanes);
+      for (const item of laneList) {
+        if (item?.strategy && nextLanes[item.strategy]) {
+          nextLanes[item.strategy] = {
+            ...nextLanes[item.strategy],
+            modelId: item.modelId || nextLanes[item.strategy].modelId,
+            label: item.label || nextLanes[item.strategy].label
+          };
+        }
+      }
+    }
+
+    store.setState({
+      routeInfo: data,
+      lanes: nextLanes
+    });
+  } catch {
+    // Gracefully ignore 404 or network error when endpoint unavailable
+  }
+}
+
+function scheduleSyncNexusRoute() {
+  if (routeSyncTimer) clearTimeout(routeSyncTimer);
+  routeSyncTimer = setTimeout(() => {
+    routeSyncTimer = null;
+    syncNexusRoute();
+  }, 220);
 }
 
 async function fetchNexusConfig(routingMode) {
@@ -456,6 +531,7 @@ async function injectLiveFault() {
       cegisRepair: null,
       summaryMetrics: null,
       selectedLaneKey: null,
+      trackComparison: { "open-weight": null, "nexus-auto": null },
       rightTab: data.diff?.unifiedDiff ? "diff" : store.getState().rightTab,
       routeInfo: estimateLocalRoutePreview(
         nextCode,
@@ -464,6 +540,8 @@ async function injectLiveFault() {
         store.getState().routingMode
       )
     });
+
+    syncNexusRoute(store.getState().routingMode);
 
     if (!embeddedResult) {
       await runBaselineSandbox();
@@ -683,10 +761,21 @@ async function startRace() {
         Math.floor((Math.max(0, wallMs - 620) / 1000) * 45)
       );
       const legacyWallMs = summary.legacyWallMs || 46100;
+      const completedRoutingMode = payload.routingMode || state.routingMode;
+      const completedSummary = {
+        routingMode: completedRoutingMode,
+        wallMs,
+        costUsd: Number(summary.totalCostUsd ?? 0),
+        testsPassed: Number(winner?.totalTestsPassed ?? 0),
+        testsRun: Number(winner?.totalTestsRun ?? 0),
+        winnerModelId: winner?.modelId || "",
+        cegisRoundsUsed: Number(payload.cegisRoundsUsed ?? (repair ? 2 : 1))
+      };
 
       store.setState({
         racing: false,
         racePhase: "complete",
+        routeInfo: payload.route || state.routeInfo,
         lanes: nextLanes,
         cegisRepair: repair,
         winner,
@@ -694,6 +783,10 @@ async function startRace() {
         summaryMetrics: summary,
         nexusConfig: payload.nexusConfig || state.nexusConfig,
         selectedLaneKey: preferredKey,
+        trackComparison: {
+          ...state.trackComparison,
+          [completedRoutingMode]: completedSummary
+        },
         velocity: {
           fastTokens: summary.totalTokens || state.velocity.fastTokens,
           fastTokPerSec: summary.peakTokPerSec || state.velocity.fastTokPerSec || 1240,
@@ -1060,6 +1153,34 @@ async function runTourStepAction() {
   }
 }
 
+async function compareBothTracks() {
+  const current = store.getState();
+  if (current.racing || current.comparingTracks) return;
+
+  store.setState({ comparingTracks: true });
+
+  try {
+    for (const track of ["open-weight", "nexus-auto"]) {
+      const latest = store.getState();
+      store.setState({
+        routingMode: track,
+        racePhase: "idle",
+        lanes: createDefaultLanes(track),
+        routeInfo: estimateLocalRoutePreview(
+          dom.editorCode.value,
+          dom.editorTests.value,
+          latest.stackTrace,
+          track
+        )
+      });
+      fetchNexusConfig(track);
+      await startRace();
+    }
+  } finally {
+    store.setState({ comparingTracks: false });
+  }
+}
+
 function wireEvents() {
   dom.scenarioSelect.addEventListener("change", (e) => {
     selectScenario(e.target.value);
@@ -1069,26 +1190,50 @@ function wireEvents() {
     radio.addEventListener("change", (e) => {
       const routingMode = e.target.value;
       const state = store.getState();
+      if (state.racing || state.comparingTracks) return;
+
+      const hadCompletedRace = Boolean(state.winner) && !state.racing;
+      const nextRouteInfo = estimateLocalRoutePreview(
+        dom.editorCode.value,
+        dom.editorTests.value,
+        state.stackTrace,
+        routingMode
+      );
+
+      if (hadCompletedRace) {
+        store.setState({
+          routingMode,
+          routeInfo: nextRouteInfo
+        });
+        fetchNexusConfig(routingMode);
+        startRace();
+        return;
+      }
+
       store.setState({
         routingMode,
-        racePhase: state.racing ? state.racePhase : "idle",
-        lanes: state.racing ? state.lanes : createDefaultLanes(routingMode),
-        cegisRepair: state.racing ? state.cegisRepair : null,
-        winner: state.racing ? state.winner : null,
-        attestation: state.racing ? state.attestation : null,
-        summaryMetrics: state.racing ? state.summaryMetrics : null,
-        selectedLaneKey: state.racing ? state.selectedLaneKey : null,
-        velocity: state.racing ? state.velocity : createInitialVelocity(),
-        routeInfo: estimateLocalRoutePreview(
-          dom.editorCode.value,
-          dom.editorTests.value,
-          state.stackTrace,
-          routingMode
-        )
+        racePhase: "idle",
+        lanes: createDefaultLanes(routingMode),
+        cegisRepair: null,
+        winner: null,
+        attestation: null,
+        summaryMetrics: null,
+        selectedLaneKey: null,
+        velocity: createInitialVelocity(),
+        routeInfo: nextRouteInfo
       });
       fetchNexusConfig(routingMode);
+      syncNexusRoute(routingMode);
     });
   });
+
+  if (dom.nexusRouteStrip) {
+    dom.nexusRouteStrip.addEventListener("click", (e) => {
+      const btn = e.target.closest("#btn-compare-tracks");
+      if (!btn || btn.disabled) return;
+      compareBothTracks();
+    });
+  }
 
   document.querySelectorAll('input[name="v1-protocol"]').forEach((radio) => {
     radio.addEventListener("change", (e) => {
@@ -1125,6 +1270,7 @@ function wireEvents() {
     const state = store.getState();
     store.setState({
       editorCode: dom.editorCode.value,
+      trackComparison: { "open-weight": null, "nexus-auto": null },
       routeInfo: estimateLocalRoutePreview(
         dom.editorCode.value,
         dom.editorTests.value,
@@ -1132,10 +1278,22 @@ function wireEvents() {
         state.routingMode
       )
     });
+    scheduleSyncNexusRoute();
   });
 
   dom.editorTests.addEventListener("input", () => {
-    store.setState({ editorTests: dom.editorTests.value });
+    const state = store.getState();
+    store.setState({
+      editorTests: dom.editorTests.value,
+      trackComparison: { "open-weight": null, "nexus-auto": null },
+      routeInfo: estimateLocalRoutePreview(
+        dom.editorCode.value,
+        dom.editorTests.value,
+        state.stackTrace,
+        state.routingMode
+      )
+    });
+    scheduleSyncNexusRoute();
   });
 
   document.getElementById("tab-left-code").addEventListener("click", () => store.setState({ leftTab: "code" }));
@@ -1176,12 +1334,21 @@ function wireEvents() {
     const patch = getSelectedPatchData(store.getState());
     if (!patch || !patch.code) return;
     dom.editorCode.value = patch.code;
+    const state = store.getState();
     store.setState({
       editorCode: patch.code,
       leftTab: "code",
       mutationNotice: null,
-      baselineResult: null
+      baselineResult: null,
+      trackComparison: { "open-weight": null, "nexus-auto": null },
+      routeInfo: estimateLocalRoutePreview(
+        patch.code,
+        dom.editorTests.value,
+        state.stackTrace,
+        state.routingMode
+      )
     });
+    syncNexusRoute(state.routingMode);
     dom.baselineStatus.removeAttribute("data-state");
     dom.baselineStatus.textContent = "Applied verified fix to editor. Click Run baseline to confirm green TAP pass.";
   });
