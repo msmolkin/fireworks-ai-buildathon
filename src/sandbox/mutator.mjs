@@ -92,11 +92,13 @@ function isSkippableLine(line) {
 }
 
 /**
- * Deterministically inject a single-line semantic fault into ESM source code.
+ * Collect up to `maxCandidates` deterministic single-line semantic fault mutations.
  */
-export function mutateCode(sourceCode = "") {
+export function listCandidateMutations(sourceCode = "", maxCandidates = 6) {
   const original = String(sourceCode);
   const lines = original.replace(/\r\n/g, "\n").split("\n");
+  const candidates = [];
+  const seen = new Set();
 
   for (const rule of MUTATION_RULES) {
     for (let i = 0; i < lines.length; i += 1) {
@@ -110,16 +112,33 @@ export function mutateCode(sourceCode = "") {
       const mutatedLines = lines.slice();
       mutatedLines[i] = nextLine;
       const mutatedCode = mutatedLines.join("\n");
+      if (seen.has(mutatedCode)) continue;
+      seen.add(mutatedCode);
 
-      return {
+      candidates.push({
         mutated: true,
         mutatedCode,
         description: rule.description,
         lineNumber: i + 1,
         diff: computeUnifiedDiff(original, mutatedCode)
-      };
+      });
+
+      if (candidates.length >= maxCandidates) {
+        return candidates;
+      }
     }
   }
+
+  return candidates;
+}
+
+/**
+ * Deterministically inject a single-line semantic fault into ESM source code.
+ */
+export function mutateCode(sourceCode = "") {
+  const original = String(sourceCode);
+  const [first] = listCandidateMutations(original, 1);
+  if (first) return first;
 
   return {
     mutated: false,

@@ -64,7 +64,7 @@ test("scripts/benchmark.mjs --help prints usage", async () => {
 test("flashpoint list, nexus-config, and race webhook-idempotency --replay --json run end-to-end", async () => {
   const listRes = await execFileAsync(process.execPath, [CLI_PATH, "list", "--json"], { cwd: ROOT_DIR });
   const listJson = JSON.parse(listRes.stdout);
-  assert.equal(listJson.length, 5);
+  assert.equal(listJson.scenarios.length, 5);
 
   const cfgRes = await execFileAsync(
     process.execPath,

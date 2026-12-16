@@ -354,21 +354,45 @@ export function createAppServer({
         const body = await readJsonBody(req);
         const mutatorMod = await getMutator();
         const sourceCode = body.code ?? body.sourceCode ?? "";
-        const mutation = mutatorMod.mutateCode(sourceCode);
         const testCode = body.testCode ?? body.baselineTests ?? "";
 
+        const candidates =
+          typeof mutatorMod.listCandidateMutations === "function"
+            ? mutatorMod.listCandidateMutations(sourceCode, 5)
+            : [];
+        let chosenMutation = candidates[0] || mutatorMod.mutateCode(sourceCode);
         let baselineResult = null;
-        if (mutation.mutated && testCode) {
+
+        if (chosenMutation.mutated && testCode) {
           const verifierMod = await getVerifier();
-          baselineResult = await verifierMod.runBaseline({
-            buggyCode: mutation.mutatedCode,
-            baselineTests: testCode,
-            timeoutMs: body.timeoutMs
-          });
+          if (candidates.length > 0) {
+            for (const candidate of candidates) {
+              const run = await verifierMod.runBaseline({
+                buggyCode: candidate.mutatedCode,
+                baselineTests: testCode,
+                timeoutMs: body.timeoutMs
+              });
+              if (!baselineResult) {
+                chosenMutation = candidate;
+                baselineResult = run;
+              }
+              if (!run.passed) {
+                chosenMutation = candidate;
+                baselineResult = run;
+                break;
+              }
+            }
+          } else {
+            baselineResult = await verifierMod.runBaseline({
+              buggyCode: chosenMutation.mutatedCode,
+              baselineTests: testCode,
+              timeoutMs: body.timeoutMs
+            });
+          }
         }
 
         sendJson(res, 200, {
-          ...mutation,
+          ...chosenMutation,
           baselineResult
         });
         return;
