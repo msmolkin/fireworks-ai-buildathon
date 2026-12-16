@@ -137,9 +137,14 @@ export function parseTapOutput(rawOutput = "", exitCode = 0, timedOut = false) {
 /**
  * Execute target ESM code and node:test suite in an isolated ephemeral workspace.
  */
-export async function executeInSandbox({ code = "", testCode = "", timeoutMs = 2500 } = {}) {
+export async function executeInSandbox({
+  code = "",
+  testCode = "",
+  timeoutMs = 2500,
+  tmpRoot = os.tmpdir()
+} = {}) {
   const effectiveTimeout = Math.max(100, Number(timeoutMs) || 2500);
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "flashpoint-sbx-"));
+  const tmpDir = await fs.mkdtemp(path.join(tmpRoot, "flashpoint-sbx-"));
   const startedAt = performance.now();
 
   try {

@@ -47,6 +47,7 @@ test("computeUnifiedDiff computes accurate LCS hunks and line counts", () => {
 test("executeInSandbox times out infinite loops, strips secrets, and avoids subtest double-counting", async () => {
   const prevKey = process.env.FIREWORKS_API_KEY;
   process.env.FIREWORKS_API_KEY = "fw_secret_should_not_leak";
+  const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), "flashpoint-test-root-"));
 
   try {
     const loopRes = await executeInSandbox({
@@ -55,7 +56,8 @@ test("executeInSandbox times out infinite loops, strips secrets, and avoids subt
 import { spin } from "./target.mjs";
 test("hangs", () => { spin(); });
 `,
-      timeoutMs: 180
+      timeoutMs: 180,
+      tmpRoot: isolatedRoot
     });
 
     assert.equal(loopRes.timedOut, true);
@@ -74,21 +76,23 @@ test("strips env", async (t) => {
 test("second top-level", () => {
   assert.equal(1 + 1, 2);
 });
-`
+`,
+      tmpRoot: isolatedRoot
     });
 
     assert.equal(envRes.passed, true);
     assert.equal(envRes.totalCount, 2, "must count top-level TAP tests without subtest double-counting");
     assert.equal(envRes.passedCount, 2);
     assert.equal(envRes.failedCount, 0);
+
+    const tmpEntries = await fs.readdir(isolatedRoot);
+    const leftover = tmpEntries.filter((name) => name.startsWith("flashpoint-sbx-"));
+    assert.equal(leftover.length, 0, "sandbox temp directories must be cleaned up");
   } finally {
     if (prevKey === undefined) delete process.env.FIREWORKS_API_KEY;
     else process.env.FIREWORKS_API_KEY = prevKey;
+    await fs.rm(isolatedRoot, { recursive: true, force: true });
   }
-
-  const tmpEntries = await fs.readdir(os.tmpdir());
-  const leftover = tmpEntries.filter((name) => name.startsWith("flashpoint-sbx-"));
-  assert.equal(leftover.length, 0, "sandbox temp directories must be cleaned up");
 });
 
 for (const scenario of SCENARIOS) {
