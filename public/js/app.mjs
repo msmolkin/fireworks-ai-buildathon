@@ -8,7 +8,7 @@ import {
   getEffectiveExecutionMode,
   getSelectedPatchData,
   isScenarioModified
-} from "./state.mjs?v=1.3.0";
+} from "./state.mjs?v=1.4.0";
 import {
   buildV1GatewayPayload,
   renderBaselineStatus,
@@ -27,7 +27,7 @@ import {
   renderUnifiedDiff,
   renderV1Result,
   renderVelocityTimeline
-} from "./components.mjs?v=1.3.0";
+} from "./components.mjs?v=1.4.0";
 
 const store = createStore();
 
@@ -70,6 +70,7 @@ const dom = {
   diffMeta: document.getElementById("diff-meta"),
   diffViewer: document.getElementById("diff-viewer"),
   btnDownloadReceipt: document.getElementById("btn-download-receipt"),
+  btnCopyPostmortem: document.getElementById("btn-copy-postmortem"),
   btnCopyDiff: document.getElementById("btn-copy-diff"),
   btnApplyFix: document.getElementById("btn-apply-fix"),
   tapLogViewer: document.getElementById("tap-log-viewer"),
@@ -169,7 +170,11 @@ function render(state) {
   const effectiveMode = getEffectiveExecutionMode(state);
   dom.modeLabel.dataset.mode = effectiveMode;
   dom.modeLabel.textContent =
-    effectiveMode === "live" ? "Live Fireworks API" : "Recorded benchmark replay";
+    effectiveMode === "live"
+      ? "Live Fireworks API"
+      : effectiveMode === "replay-fallback"
+        ? "Replay fallback (live API error)"
+        : "Recorded benchmark replay";
 
   dom.btnRace.disabled = state.racing || state.comparingTracks;
   dom.btnRace.querySelector("span").textContent = state.racing
@@ -220,7 +225,9 @@ function render(state) {
     dom.btnApplyFix,
     patchData,
     dom.btnDownloadReceipt,
-    state.attestation
+    state.attestation,
+    dom.btnCopyPostmortem,
+    Boolean(state.postmortemMarkdown || state.winner)
   );
   renderTapLog(dom.tapLogViewer, state.baselineResult, state.lanes, state.cegisRepair);
   if (dom.v1ProtocolMeta) {
@@ -366,6 +373,8 @@ async function selectScenario(scenarioId) {
     cegisRepair: null,
     winner: null,
     attestation: null,
+    postmortemMarkdown: "",
+    lastRaceExecutionMode: null,
     summaryMetrics: null,
     selectedLaneKey: null,
     trackComparison: { "open-weight": null, "nexus-auto": null },
@@ -571,6 +580,8 @@ async function injectLiveFault() {
       baselineResult: embeddedResult,
       winner: null,
       attestation: null,
+      postmortemMarkdown: "",
+      lastRaceExecutionMode: null,
       cegisRepair: null,
       summaryMetrics: null,
       selectedLaneKey: null,
@@ -654,6 +665,8 @@ async function startRace() {
     cegisRepair: null,
     winner: null,
     attestation: null,
+    postmortemMarkdown: "",
+    lastRaceExecutionMode: null,
     summaryMetrics: null,
     selectedLaneKey: null,
     lanes: initialLanes,
@@ -830,11 +843,13 @@ async function startRace() {
       store.setState({
         racing: false,
         racePhase: "complete",
+        lastRaceExecutionMode: payload.executionMode || null,
         routeInfo: payload.route || state.routeInfo,
         lanes: nextLanes,
         cegisRepair: repair,
         winner,
         attestation: payload.attestation || null,
+        postmortemMarkdown: payload.postmortemMarkdown || "",
         summaryMetrics: {
           ...summary,
           servingTier: payload.servingTier || state.servingTier
@@ -998,6 +1013,29 @@ async function testV1Gateway() {
     dom.btnTestV1.disabled = false;
     dom.btnTestV1.textContent = "Test /v1 gateway";
   }
+}
+
+function buildFallbackPostmortemMarkdown(state) {
+  const winner = state.winner || {};
+  const metrics = state.summaryMetrics || {};
+  const patch = getSelectedPatchData(state);
+  const sha = state.attestation?.digests?.bundleSha256 || "";
+  return [
+    `# Flashpoint CEGIS Incident Postmortem: ${state.selectedScenarioId || "custom"}`,
+    "",
+    `- **Verdict**: ${winner.passedAll ? "VERIFIED PASS (100% TAP)" : "COMPLETED"}`,
+    `- **Routing Track**: \`${state.routingMode}\` | **Serving Tier**: \`${state.servingTier}\``,
+    `- **Winning Candidate**: \`${winner.strategy || "unknown"}\` via \`${winner.modelId || "unknown"}\``,
+    `- **TAP Verification**: ${winner.totalTestsPassed ?? 0}/${winner.totalTestsRun ?? 0} passed (${metrics.wallMs ?? 0} ms wall clock, ${metrics.speedupFactor ?? 0}x speedup)`,
+    ...(sha ? [`- **Attestation SHA-256**: \`${sha}\``] : []),
+    "",
+    "## Verified Unified Diff",
+    "",
+    "```diff",
+    (patch?.unifiedDiff || "").trim() || "(no diff)",
+    "```",
+    ""
+  ].join("\n");
 }
 
 function downloadAttestationReceipt() {
@@ -1395,6 +1433,7 @@ function wireEvents() {
 
   const syncCredentials = () => {
     store.setState({
+      lastRaceExecutionMode: null,
       credentials: {
         apiKey: dom.inputFwKey.value.trim(),
         anthropicApiKey: dom.inputAnthropicKey.value.trim(),
@@ -1528,6 +1567,14 @@ function wireEvents() {
 
   dom.btnDownloadReceipt.addEventListener("click", downloadAttestationReceipt);
 
+  if (dom.btnCopyPostmortem) {
+    dom.btnCopyPostmortem.addEventListener("click", () => {
+      const state = store.getState();
+      const md = state.postmortemMarkdown || buildFallbackPostmortemMarkdown(state);
+      copyText(md, dom.btnCopyPostmortem, "Copy postmortem");
+    });
+  }
+
   dom.btnCopyDiff.addEventListener("click", () => {
     const patch = getSelectedPatchData(store.getState());
     copyText(patch?.unifiedDiff || "", dom.btnCopyDiff, "Copy diff");
@@ -1575,6 +1622,7 @@ function wireEvents() {
     );
     const patch = {
       credentials: { apiKey: "", anthropicApiKey: "", openaiApiKey: "" },
+      lastRaceExecutionMode: null,
       loraModel: "",
       keyVerifyResult: null,
       trackComparison: { "open-weight": null, "nexus-auto": null },

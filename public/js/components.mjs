@@ -325,7 +325,9 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner, routeI
         ? lane.fallbackReason
         : lane.preemptionFallback
           ? "Spot preemption -> Ultra-fast fallback"
-          : "";
+          : lane.autoRouterFallback
+            ? `Model restriction -> Nexus Auto recovery (${lane.autoFallbackFromModel || "router"})`
+            : "";
       const fallbackNote = fallbackText
         ? `<div class="lane-stream-preview">Fallback: ${escapeHtml(fallbackText)}</div>`
         : "";
@@ -352,10 +354,15 @@ export function renderUnifiedDiff(
   applyBtnEl,
   patchData,
   downloadBtnEl = null,
-  attestation = null
+  attestation = null,
+  postmortemBtnEl = null,
+  hasPostmortem = false
 ) {
   if (downloadBtnEl) {
     downloadBtnEl.disabled = !attestation;
+  }
+  if (postmortemBtnEl) {
+    postmortemBtnEl.disabled = !hasPostmortem;
   }
 
   if (!patchData || !patchData.unifiedDiff) {

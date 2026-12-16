@@ -118,6 +118,10 @@ body {
   color: var(--pass);
 }
 
+.mode-status[data-mode="replay-fallback"] {
+  color: var(--accent-ink);
+}
+
 .topbar-center {
   display: flex;
   align-items: center;

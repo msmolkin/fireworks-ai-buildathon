@@ -59,7 +59,7 @@ flowchart LR
 1. **Expanded Spot Tier (`50% off` Background CI)**:
    - Toggle **Spot CI (50% off)** in the Workbench route strip, pass `--tier spot` to `flashpoint race` / `fix` / `ci`, or call the `/v1` gateway with `"model": "flashpoint/cegis-spot"`.
    - Routes across Fireworks December 2026 Spot routers: `accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot`, `accounts/fireworks/routers/kimi-k3p1-pro-us-spot`, and `accounts/fireworks/routers/glm-5p3-us-spot`.
-   - **Automatic Preemption Fallback**: If a live Spot request receives HTTP `429` or `503` preemption/capacity errors, Flashpoint automatically retries once on the paired Ultra-fast router (`SPOT_PREEMPTION_FALLBACK_MAP`) and flags `preemptionFallback: true`.
+   - **Automatic Preemption & Restricted-Model Recovery**: If a live Spot request receives HTTP `429` or `503` preemption/capacity errors, Flashpoint automatically retries once on the paired Ultra-fast router (`SPOT_PREEMPTION_FALLBACK_MAP`). If an explicit preview router or un-warmed LoRA adapter returns HTTP `403` or `404` on a restricted key, Flashpoint automatically retries once via Fireworks Nexus `model: "auto"` (`autoRouterFallback: true`) before ever dropping to replay.
 2. **No-GPU Serverless LoRA (`$0` Idle GPU)**:
    - Supply a fine-tuned adapter via `--lora accounts/{acct}/models/{adapter}`, `FIREWORKS_LORA_ADAPTER`, or `#input-lora-model` in the Workbench **Fireworks key** drawer.
    - Pins Lane A (`surgical`) to your Serverless LoRA adapter at base per-token pricing (`$0` idle GPU overhead).
@@ -121,7 +121,8 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 ./bin/flashpoint.mjs race rate-limiter-drift --mode nexus-auto
 ./bin/flashpoint.mjs mutate ./target.mjs --write
 ./bin/flashpoint.mjs fix ./target.mjs ./target.test.mjs --mode open-weight --write
-./bin/flashpoint.mjs ci webhook-idempotency --attest receipt.json
+./bin/flashpoint.mjs ci webhook-idempotency --attest receipt.json --report postmortem.md
+./bin/flashpoint.mjs verify-receipt receipt.json
 ./bin/flashpoint.mjs ci webhook-idempotency --tier spot --attest receipt.json
 ./bin/flashpoint.mjs ci sql-null-filter --lora accounts/my-org/models/cwe-repair-lora --attest receipt.json
 ./bin/flashpoint.mjs ci ./target.mjs ./target.test.mjs --attest receipt.json --json
@@ -130,7 +131,8 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 ```
 
 - **`flashpoint fix <targetFile> <testFile>` (Offline & Live Parity)**: Repairs local ESM modules via live Fireworks inference when `FIREWORKS_API_KEY` is set or **offline** via `src/sandbox/synthesizer.mjs` when running without an API key, refusing `--write` unless `winner.passedAll === true`.
-- **`flashpoint ci --attest receipt.json`**: Runs the 2-round CEGIS verification gate on any scenario or local `<targetFile> <testFile>`, writes a canonical SHA-256 verification attestation JSON receipt (`servingTier`, `loraAdapter`, `buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`—incorporating `servingTier`/`loraAdapter` in `bundleSha256` when Spot or LoRA is active), and exits `0` only if `winner.passedAll === true`.
+- **`flashpoint ci --attest receipt.json --report postmortem.md`**: Runs the 2-round CEGIS verification gate on any scenario or local `<targetFile> <testFile>`, writes a canonical SHA-256 verification attestation JSON receipt (`servingTier`, `loraAdapter`, `buggyCodeSha256`, `baselineTestsSha256`, `verifiedPatchSha256`, `bundleSha256`) plus an optional PR-ready Markdown incident postmortem (`--report`), and exits `0` only if `winner.passedAll === true`.
+- **`flashpoint verify-receipt <receipt.json> [--target <file>] [--tests <file>] [--patch <file>]`**: Cryptographically recomputes and validates `bundleSha256`, `attestationId`, and any supplied source file SHA-256 digests (`POST /api/attestation/verify` over HTTP), exiting non-zero on tampered or unverified receipts.
 - **`flashpoint nexus-config --tier <ultrafast|spot> --lora <accounts/.../models/...>`**: Exports ready-to-run harness configs and `/v1` cURL snippets pre-configured with `flashpoint/cegis-spot` and Serverless LoRA metadata when specified.
 - **Live 5-Incident Fleet Sweep & Team ROI Simulator**: In the Workbench UI (**5-incident suite & ROI** tab), click **Run 5-incident suite** to stream `POST /api/benchmark` across all 5 scenarios row-by-row and model monthly/annual spend and engineering hours saved (`25–2,500` verified repairs/day).
 
@@ -140,7 +142,7 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 
 Flashpoint includes a zero-dependency **Model Context Protocol (MCP)** JSON-RPC 2.0 server (`src/mcp/server.mjs`) over clean `stdio` (auto-supporting newline-delimited JSON-RPC and `Content-Length` framing) exposing 4 tools:
 
-1. `flashpoint_cegis_fix` — Run 2-round CEGIS verification (accepts optional `servingTier: "ultrafast" | "spot"` and `loraModel: "accounts/<org>/models/<adapter>"`) and return the winning diff, patched source, `cegisRepair` (if triggered), `servingTier`, `loraAdapter`, and SHA-256 `attestation`.
+1. `flashpoint_cegis_fix` — Run 2-round CEGIS verification (accepts optional `servingTier: "ultrafast" | "spot"` and `loraModel: "accounts/<org>/models/<adapter>"`) and return the winning diff, patched source, `cegisRepair` (if triggered), `servingTier`, `loraAdapter`, SHA-256 `attestation`, and PR-ready `postmortemMarkdown`.
 2. `flashpoint_verify_sandbox` — Execute `{ code, testCode, timeoutMs }` inside the isolated Node TAP sandbox.
 3. `flashpoint_mutate_fault` — Inject a deterministic test-breaking semantic fault for verification testing.
 4. `flashpoint_nexus_route` — Score AST complexity and return Fireworks Nexus lane routing and cost comparison (accepts optional `servingTier` and `loraModel`).
@@ -202,7 +204,8 @@ Every `/v1/chat/completions` and `/v1/messages` response includes verification t
 - `x-flashpoint-tests-passed`
 - `x-flashpoint-tok-per-sec`
 - `x-flashpoint-cost-saved-pct`
-- `x-flashpoint-execution-mode`
+- `x-flashpoint-execution-mode` (`live`, `replay`, or `replay-fallback` if a supplied live API key failed across all lanes)
+- `x-flashpoint-fallback-reason` (present when `replay-fallback` occurs)
 - `x-flashpoint-serving-tier`
 - `x-flashpoint-lora-adapter` (when a Serverless LoRA adapter is active)
 - `x-flashpoint-attestation-sha256`

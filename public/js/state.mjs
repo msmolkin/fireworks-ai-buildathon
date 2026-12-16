@@ -393,6 +393,8 @@ export function createStore() {
     cegisRepair: null,
     winner: null,
     attestation: null,
+    postmortemMarkdown: "",
+    lastRaceExecutionMode: null,
     summaryMetrics: null,
     velocity: {
       fastTokens: 0,
@@ -447,10 +449,10 @@ export function createStore() {
 
 export function getEffectiveExecutionMode(state) {
   if (state.executionMode === "replay") return "replay";
-  if (state.executionMode === "live") {
-    return state.credentials.apiKey || state.health.serverEnvKeyConfigured ? "live" : "replay";
-  }
-  return state.credentials.apiKey || state.health.serverEnvKeyConfigured ? "live" : "replay";
+  const hasKey = Boolean(state.credentials?.apiKey || state.health?.serverEnvKeyConfigured);
+  if (!hasKey) return "replay";
+  if (state.lastRaceExecutionMode === "replay-fallback") return "replay-fallback";
+  return "live";
 }
 
 function normalizeLineEndings(value) {

@@ -13,7 +13,7 @@ Requires **Node.js `>= 22.0.0`** (pure ESM, zero external runtime npm dependenci
 git config user.name "SmolkAI"
 git config user.email "ai@smolkapps.com"
 
-# 2. Run the full 69-test automated suite (unit, TAP sandbox, MCP, CLI, HTTP/SSE E2E)
+# 2. Run the full 73-test automated suite (unit, TAP sandbox, MCP, CLI, HTTP/SSE E2E)
 npm test
 
 # 3. Run the 5-scenario 2-round CEGIS benchmark suite
@@ -80,18 +80,24 @@ npm start
 - Upgraded UI accent text/CTA contrast to WCAG AA (`--accent-ink: #C2360D`, `>= 4.5:1`), added `Round 1 Adversarial Breaker` TAP log output, live `#lora-validation-msg` feedback, `inert` background containment on `#key-drawer`, and `aria-selected` lane attributes.
 - Enabled offline `./bin/flashpoint.mjs fix`, unified CLI/server SHA-256 attestation digests (`servingTier` + `loraAdapter`), added `delta.reasoning_content` live TTFT timing, and excluded `diff`/`patch`/`text` fences when extracting live `patchedCode`.
 
+### Wave 5 — Live Model-Restriction Resilience, Cryptographic Receipt Verification & Postmortem Export
+- **Live HTTP `403`/`404` Auto-Recovery via `model: "auto"` (`src/nexus/client.mjs`)**: When a live Fireworks API key lacks access to an explicit preview router or an un-warmed Serverless LoRA adapter (`HTTP 403`/`404`), `runLiveWithSpotFallback` automatically retries once against `model: "auto"` (`autoRouterFallback: true`) so live keys stay live instead of dropping straight to replay.
+- **Explicit `replay-fallback` Transparency (`src/nexus/racer.mjs`, `src/server.mjs`, `bin/flashpoint.mjs`, `public/`)**: When a live API key was supplied (`executionMode !== "replay"`) yet all lanes fell back to recorded replay (e.g., `HTTP 401` / network failure), Flashpoint reports `executionMode: "replay-fallback"` + `x-flashpoint-fallback-reason` across HTTP headers, CLI output, and `#execution-mode-label`.
+- **Cryptographic SHA-256 Receipt Verifier (`verifyVerificationAttestation`, `POST /api/attestation/verify`, `./bin/flashpoint.mjs verify-receipt`)**: Recomputes canonical `bundleSha256`, validates `attestationId`, and optionally verifies `buggyCode`, `baselineTests`, and `patchedCode` digests against disk/request artifacts, rejecting tampered receipts.
+- **1-Click Incident Postmortem Markdown Export (`src/nexus/postmortem.mjs`, `POST /api/postmortem`, `--report`, `#btn-copy-postmortem`)**: Generates PR- and incident-review-ready Markdown postmortems across Web UI (`Copy postmortem`), CLI (`--report <file.md>`), HTTP API, and MCP (`postmortemMarkdown`).
+
 ---
 
-## 3. Repository & Test Suite Map (`69/69` Passing)
+## 3. Repository & Test Suite Map (`73/73` Passing)
 
 | Layer | Key Files | Automated Tests |
 |---|---|---|
 | Shared Contracts & Models | `src/contracts.mjs`, `src/nexus/catalog.mjs` | `test/nexus.test.mjs`, `test/dec2026-releases.test.mjs` |
 | AST Router & Exporter | `src/nexus/router.mjs`, `src/nexus/exporter.mjs` | `test/router-v3.test.mjs`, `test/nexus.test.mjs` |
-| Streaming Client & CEGIS Racer | `src/nexus/client.mjs`, `src/nexus/racer.mjs`, `src/nexus/attestation.mjs` | `test/nexus.test.mjs`, `test/audit-backend.test.mjs` |
-| HTTP/SSE & Dual `/v1` Server | `src/server.mjs` | `test/api.test.mjs`, `test/gateway-v2.test.mjs`, `test/gate2-regression.test.mjs` |
+| Streaming Client, Racer, Attestation & Postmortem | `src/nexus/client.mjs`, `src/nexus/racer.mjs`, `src/nexus/attestation.mjs`, `src/nexus/postmortem.mjs` | `test/nexus.test.mjs`, `test/audit-backend.test.mjs`, `test/interim-hardening.test.mjs` |
+| HTTP/SSE & Dual `/v1` Server | `src/server.mjs` | `test/api.test.mjs`, `test/gateway-v2.test.mjs`, `test/gate2-regression.test.mjs`, `test/interim-hardening.test.mjs` |
 | TAP Sandbox, Mutator & Synthesizer | `src/sandbox/runner.mjs`, `diff.mjs`, `mutator.mjs`, `verifier.mjs`, `synthesizer.mjs` | `test/sandbox.test.mjs`, `test/mcp-synthesizer.test.mjs` |
 | 5 Production Incidents | `src/scenarios/*.mjs` | `test/sandbox.test.mjs`, `scripts/benchmark.mjs` |
-| Native Stdio MCP Server | `src/mcp/server.mjs` | `test/mcp-synthesizer.test.mjs`, `test/audit-cli-mcp.test.mjs` |
-| Workbench Web UI (`y = 0`) | `public/index.html`, `public/css/styles.css`, `public/js/*.mjs` | `test/audit-frontend.test.mjs` |
-| Terminal CLI & Benchmarks | `bin/flashpoint.mjs`, `scripts/benchmark.mjs`, `docs/BENCHMARKS.md` | `test/cli.test.mjs`, `test/cli-v2.test.mjs`, `test/cli-dec2026.test.mjs`, `test/audit-cli-mcp.test.mjs` |
+| Native Stdio MCP Server | `src/mcp/server.mjs` | `test/mcp-synthesizer.test.mjs`, `test/audit-cli-mcp.test.mjs`, `test/interim-hardening.test.mjs` |
+| Workbench Web UI (`y = 0`) | `public/index.html`, `public/css/styles.css`, `public/js/*.mjs` | `test/audit-frontend.test.mjs`, `test/interim-hardening.test.mjs` |
+| Terminal CLI & Benchmarks | `bin/flashpoint.mjs`, `scripts/benchmark.mjs`, `docs/BENCHMARKS.md` | `test/cli.test.mjs`, `test/cli-v2.test.mjs`, `test/cli-dec2026.test.mjs`, `test/audit-cli-mcp.test.mjs`, `test/interim-hardening.test.mjs` |
