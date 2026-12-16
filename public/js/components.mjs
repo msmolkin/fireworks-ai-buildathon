@@ -40,9 +40,11 @@ export function renderRouteAnalysis(containerEl, routeInfo) {
     ? Object.fromEntries(routeInfo.lanes.map((l) => [l.strategy, l]))
     : routeInfo.lanes || {};
 
+  const decision = routeInfo.nexusDecision;
   const rows = [
     ["Routing track", routeInfo.routingMode === "nexus-auto" ? "Nexus Auto (open + closed auto)" : "Open-weight only (Fireworks Ultra-fast)"],
     ["AST complexity score", `${c.score ?? 0} / 100`],
+    ...(decision ? [["Nexus decision", decision.autoResolutionLabel], ["Open-weight token share", `${decision.openWeightTokenSharePct ?? 100}%`]] : []),
     ["Code metrics", `${c.lineCount ?? 0} lines, ${c.asyncCount ?? 0} async primitives, ${c.branchCount ?? 0} branches`],
     ["Detected signals", signals],
     ["Lane A (Surgical)", lanesObj.surgical?.modelId || "deepseek-v4p1-flash-1017-ultrafast"],
@@ -168,9 +170,79 @@ export function renderCegisRound2Banner(el, cegisRepair, selectedLaneKey) {
   </button>`;
 }
 
-export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner) {
+export function renderNexusRouteStrip(stripEl, state) {
+  if (!stripEl) return;
+
+  const track = state.routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+  stripEl.dataset.track = track;
+
+  const routeInfo = state.routeInfo || {};
+  const complexity = routeInfo.complexity || {};
+  const decision = routeInfo.nexusDecision || {};
+  const score = Number(complexity.score ?? 0);
+  const threshold = Number(decision.threshold ?? 70);
+  const escalated =
+    track === "nexus-auto" &&
+    (typeof decision.escalatedToFrontier === "boolean"
+      ? decision.escalatedToFrontier
+      : score >= threshold);
+
+  let headline = "Open-weight only track · 100% open-weight Ultra-fast routers";
+  if (track === "nexus-auto") {
+    headline = escalated
+      ? `Nexus Auto track · Escalating Lane B via model "auto" (AST ${score}/100 >= ${threshold})`
+      : `Nexus Auto track · Kept 100% open-weight by model "auto" (AST ${score}/100 < ${threshold})`;
+  }
+
+  const signals =
+    Array.isArray(complexity.signals) && complexity.signals.length > 0
+      ? complexity.signals.slice(0, 3).join(", ")
+      : "standard-control-flow";
+  const sharePct = Number(
+    decision.openWeightTokenSharePct ?? (track === "nexus-auto" && escalated ? 74 : 100)
+  );
+  const trackCost = Number(decision.estimatedTrackCostUsd ?? 0.0024);
+  const frontierCost = Number(decision.estimatedFrontierCostUsd ?? 0.032);
+  const savingsPct = Number(decision.estimatedSavingsPct ?? 92);
+
+  const metaLine = `Signals: ${signals} · ${sharePct}% open-weight tokens · Est. $${trackCost.toFixed(4)} vs $${frontierCost.toFixed(4)} frontier (${Math.round(savingsPct)}% saved)`;
+
+  const ow = state.trackComparison?.["open-weight"];
+  const na = state.trackComparison?.["nexus-auto"];
+  let comparisonHtml = "";
+  if (ow && na) {
+    const owTap = `${Number(ow.testsPassed ?? 0)}/${Number(ow.testsRun ?? 0)} TAP`;
+    const naTap = `${Number(na.testsPassed ?? 0)}/${Number(na.testsRun ?? 0)} TAP`;
+    comparisonHtml = `<div class="nexus-route-comparison">Measured comparison: Open-weight only ${Math.round(ow.wallMs || 0)} ms · $${Number(ow.costUsd || 0).toFixed(4)} · ${escapeHtml(owTap)} | Nexus Auto ${Math.round(na.wallMs || 0)} ms · $${Number(na.costUsd || 0).toFixed(4)} · ${escapeHtml(naTap)}</div>`;
+  }
+
+  const disabled = Boolean(state.racing || state.comparingTracks);
+  const btnLabel = state.comparingTracks ? "Comparing tracks..." : "Compare both tracks";
+
+  const html = `<div class="nexus-route-copy">
+      <div class="nexus-route-headline">${escapeHtml(headline)}</div>
+      <div class="nexus-route-meta">${escapeHtml(metaLine)}</div>
+      ${comparisonHtml}
+    </div>
+    <div class="nexus-route-actions">
+      <button type="button" id="btn-compare-tracks" class="btn-secondary"${disabled ? " disabled" : ""}>${escapeHtml(btnLabel)}</button>
+    </div>`;
+
+  if (stripEl._lastHtml !== html) {
+    stripEl._lastHtml = html;
+    stripEl.innerHTML = html;
+  }
+}
+
+export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner, routeInfo = null) {
   const order = ["surgical", "hardened", "adversarial"];
   const winnerStrategy = winner?.strategy || "";
+  const score = Number(routeInfo?.complexity?.score ?? 0);
+  const threshold = Number(routeInfo?.nexusDecision?.threshold ?? 70);
+  const escalated =
+    typeof routeInfo?.nexusDecision?.escalatedToFrontier === "boolean"
+      ? routeInfo.nexusDecision.escalatedToFrontier
+      : score >= threshold;
 
   tbodyEl.innerHTML = order
     .map((key) => {
@@ -178,6 +250,12 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner) {
       if (!lane) return "";
       const isSelected = selectedLaneKey === key;
       const isWinner = winnerStrategy && winnerStrategy === key && winner?.passedAll;
+      const isAutoEscalation = key === "hardened" && lane.modelId === "auto";
+      const modelLabel = isAutoEscalation
+        ? escalated
+          ? "auto · Nexus Auto -> frontier escalation"
+          : "auto · Nexus Auto -> open-weight fast path"
+        : lane.modelId;
 
       let throughputHtml = '<span class="status-muted">Waiting</span>';
       if (lane.status === "streaming") {
@@ -212,10 +290,10 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner) {
         ? `<div class="lane-stream-preview">Fallback: ${escapeHtml(lane.fallbackReason)}</div>`
         : "";
 
-      return `<tr class="lane-row" data-lane-key="${escapeHtml(key)}" data-selected="${isSelected ? "true" : "false"}" tabindex="0">
+      return `<tr class="lane-row" data-lane-key="${escapeHtml(key)}" data-selected="${isSelected ? "true" : "false"}" data-escalated="${isAutoEscalation ? "true" : "false"}" tabindex="0">
         <td>
           <div class="lane-strategy">${escapeHtml(lane.label)}${escapeHtml(winnerMark)}</div>
-          <div class="lane-model">${escapeHtml(lane.modelId)}</div>
+          <div class="lane-model" data-escalated="${isAutoEscalation ? "true" : "false"}">${escapeHtml(modelLabel)}</div>
           ${preview}${fallbackNote}
         </td>
         <td class="cell-mono">${throughputHtml}</td>
