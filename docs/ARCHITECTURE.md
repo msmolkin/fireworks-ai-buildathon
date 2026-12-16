@@ -1,0 +1,106 @@
+# Flashpoint Architecture & Systems Analysis
+
+## 1. Mathematical Analysis: Why `1,200+ tok/s` Crosses the CEGIS Phase Boundary
+
+Let a 2-round Counterexample-Guided Inductive Synthesis (CEGIS) loop consist of:
+- **Round 1 Parallel Speculative Fan-Out ($N = 3$ lanes)**:
+  - Lane A (`surgical`): $L_1^{\text{surg}} \approx 480$ tokens
+  - Lane B (`hardened`): $L_1^{\text{hard}} \approx 620$ tokens
+  - Lane C (`adversarial`): $L_1^{\text{adv}} \approx 540$ tokens
+  - Critical-path Round-1 token depth: $L_1 = \max(L_1^{\text{surg}}, L_1^{\text{hard}}, L_1^{\text{adv}}) \approx 650$ tokens (sum across lanes $\approx 1{,}640$ tokens).
+- **Round 1 Sandbox Verification ($T_{\text{sbx},1}$)**:
+  - Parallel child-process `node --test --test-reporter=tap` execution over baseline + adversarial suites: $T_{\text{sbx},1} \approx 120\text{ ms}$.
+- **Round 2 Conditional Counterexample Micro-Repair ($L_2$)**:
+  - Triggered when `surgical` passes 100% of `baselineTests` but fails a counterexample in `adversarialTests`.
+  - Fed with the exact TAP failing case name and diagnostic: $L_2 \approx 380$ tokens.
+- **Round 2 Sandbox Re-Verification ($T_{\text{sbx},2}$)**:
+  - Re-runs baseline + adversarial TAP suites on `repairedCode`: $T_{\text{sbx},2} \approx 95\text{ ms}$.
+
+### Critical-Path Wall-Clock Equation
+
+For an inference tier with time-to-first-token $\text{TTFT}$ (ms) and sustained decode throughput $R$ (tok/s), total 2-round CEGIS wall time under parallel Round-1 execution is:
+
+$$T_{\text{CEGIS}}(R) = \underbrace{\left(\text{TTFT} + \frac{1000 \cdot L_1}{R}\right)}_{\text{Round 1 Fan-Out}} + T_{\text{sbx},1} + \underbrace{\left(\text{TTFT} + \frac{1000 \cdot L_2}{R}\right)}_{\text{Round 2 Repair}} + T_{\text{sbx},2}$$
+
+Substituting measured system parameters from `src/contracts.mjs`:
+
+1. **Legacy Closed Frontier Baseline ($R = 45\text{ tok/s}$, $\text{TTFT} = 620\text{ ms}$, $2$ causal rounds)**:
+   - Causal generation only (`estimateFrontierBaseline` with $L_1 + L_2 = 1{,}030$ causal tokens):
+     $$T_{\text{gen}}(45) = 2 \times 620 + \frac{1000 \times 1030}{45} \approx 24{,}129\text{ ms}$$
+   - Including 3-way serialized or rate-limited Round-1 fan-out ($2{,}020$ total tokens):
+     $$T_{\text{CEGIS}}^{\text{total}}(45) \approx 46{,}100\text{ ms} - 54{,}000\text{ ms}$$
+   - At `45 tok/s`, **99.5%** of wall time is LLM token waiting; developers context-switch out of flow after `~2–5s`.
+
+2. **Fireworks Ultra-fast ($R \approx 1{,}180 - 1{,}240\text{ tok/s}$, $\text{TTFT} \approx 48 - 62\text{ ms}$)**:
+   - Round 1 parallel fan-out ($L_1 \approx 650$ tokens at `~1,180–1,240 tok/s`): `~55 ms + ~520 ms = ~575 ms`
+   - Sandbox R1: `~120 ms`
+   - Round 2 repair ($L_2 \approx 380$ tokens at `1,240 tok/s`): `~48 ms + ~306 ms ≈ ~354 ms`
+   - Sandbox R2: `~95 ms`
+   - **Total 2-Round CEGIS**: **`~1,110 ms – ~1,650 ms` (`< 2.0s`)**.
+
+### Amdahl's Law Observation
+Notice that at `1,240 tok/s`, inference generation (`~830–930 ms`) and real TAP sandbox verification (`~215 ms`) enter the same order of magnitude. Making inference any slower immediately explodes past the 2-second interactive threshold; making it `1,200+ tok/s` makes **empirical formal-style counterexample repair feel instantaneous**.
+
+### Unit Economics (`src/contracts.mjs`)
+
+| Model / Router | Track | Target tok/s | TTFT (ms) | Input $/1M | Output $/1M |
+|---|---|---:|---:|---:|---:|
+| `deepseek-v4p1-flash-1017-ultrafast` | Open-weight | `1,240` | `48` | `$0.25` | `$0.65` |
+| `kimi-k3p1-pro-ultrafast` | Open-weight | `1,180` | `56` | `$0.45` | `$1.25` |
+| `glm-fast-latest` | Open-weight | `960` | `62` | `$0.30` | `$0.90` |
+| `deepseek-flash-latest` | Open-weight | `890` | `64` | `$0.20` | `$0.55` |
+| `auto` (Fireworks Nexus Auto) | Nexus Auto | `780` | `74` | `$0.85` | `$2.40` |
+| `frontier-45tps` (Comparator) | Closed Baseline | `45` | `620` | `$3.00` | `$15.00` |
+
+Running 3 parallel Ultra-fast lanes + 1 Round-2 repair (`~2,020` completion tokens, `~1,800` prompt tokens) costs **`~$0.0008–$0.0016`** per verified incident—roughly **95% cheaper** than a single closed frontier pass at `$3/$15` per 1M tokens.
+
+---
+
+## 2. Fireworks Nexus AST Difficulty Routing & Pareto Selection
+
+```mermaid
+flowchart LR
+    Input["buggyCode + baselineTests + stackTrace"] --> AST["AST / Lexical Complexity Analyzer\n(src/nexus/router.mjs)"]
+    AST -->|"mode = open-weight"| OW["All 4 lanes -> Fireworks Open-Weight Ultra-fast"]
+    AST -->|"mode = nexus-auto"| NA["Hardened lane -> model: auto (Nexus Auto)\nSurgical / Breaker / R2 -> Open-Weight Ultra-fast"]
+    OW --> Race["Speculative Race Engine (src/nexus/racer.mjs)"]
+    NA --> Race
+    Race --> Pareto["Pareto Winner Selector"]
+```
+
+### Complexity Scoring Signals
+`routeIncident` inspects the incident payload deterministically (`score` in `0..100`) using:
+- Line count and estimated prompt token budget
+- Asynchronous and concurrency primitives (`async`, `await`, `Promise`, `Map`, `Set`, `setTimeout`, `inflight`, `lock`)
+- Security and query-safety signals (`SQL`, `WHERE`, `IN`, identifier interpolation)
+- Cyclomatic branching (`if`, `else`, `switch`, `try`, `catch`, `finally`, ternary operators)
+
+### Pareto Winner Selection
+After Round 1 and conditional Round 2 complete, candidates are ranked strictly in order:
+1. **`passedAll === true`**: 100% pass across both `baselineTests` and `adversarialTests`
+2. **Highest `totalTestsPassed`** (fallback tiebreaker if no candidate achieves 100%)
+3. **Minimum `diff.changedLines`**: rewards surgical, minimal-blast-radius patches over sweeping rewrites (which is why repaired `surgical` patches frequently beat larger `hardened` rewrites once Round 2 closes the adversarial gap!)
+4. **Minimum total latency (`generationMs + sandboxMs`)**
+
+---
+
+## 3. Isolated Node TAP Sandbox & Fault Mutator
+
+### Ephemeral Workspace & Stripped Environment (`src/sandbox/runner.mjs`)
+1. Creates a unique temporary directory via `fs.mkdtemp(path.join(os.tmpdir(), "flashpoint-sbx-"))`.
+2. Writes `package.json` (`{"type":"module"}`), `target.mjs`, and `suite.test.mjs`.
+3. Spawns `process.execPath` with `["--test", "--test-reporter=tap", "suite.test.mjs"]` and a stripped environment `{ PATH: process.env.PATH || "", NODE_NO_WARNINGS: "1" }`.
+   - Host secrets such as `FIREWORKS_API_KEY`, `ANTHROPIC_API_KEY`, and `OPENAI_API_KEY` are **never** passed to evaluated candidate code.
+4. Enforces a **`2,500 ms` wall-clock timeout** so infinite loops, deadlocks, or unrejected promises terminate reliably and report `timedOut: true`.
+5. Parses top-level TAP assertions cleanly without double-counting nested subtests, and removes `tmpDir` in `finally`.
+
+### Deterministic Fault Mutator (`src/sandbox/mutator.mjs`)
+For live demonstrations (`POST /api/sandbox/mutate` and `flashpoint mutate`), `mutateCode` scans for deterministic semantic patterns (e.g., `===` -> `!==`, `>=` -> `>`, `<=` -> `<`, lock cleanup deletion, `Math.max` clamp removal) and returns `{ mutated, mutatedCode, description, lineNumber, diff }` computed via pure-JS LCS line diff (`src/sandbox/diff.mjs`).
+
+---
+
+## 4. OpenAI `/v1` Verification Gateway & SSE Protocol
+
+Flashpoint exposes two interfaces over the same `runSpeculativeRace` engine (`src/server.mjs`):
+- **Workbench SSE (`POST /api/race`)**: Streams granular `route`, `baseline`, `token`, `lane_verified`, `cegis_repair`, and `complete` events to the browser UI.
+- **OpenAI Verification Gateway (`GET /v1/models`, `POST /v1/chat/completions`)**: Allows any OpenAI-compatible client to select `flashpoint/cegis-ultrafast` or `flashpoint/nexus-auto`, receive standard JSON or `chat.completion.chunk` SSE responses, and audit verification proof via `x-flashpoint-*` headers.
