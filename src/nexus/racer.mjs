@@ -1,3 +1,4 @@
+import { createVerificationAttestation } from "./attestation.mjs";
 import { compareAgainstFrontier } from "./catalog.mjs";
 import { streamCegisRepair, streamPatchCandidate } from "./client.mjs";
 import { generateNexusConfigs } from "./exporter.mjs";
@@ -131,22 +132,41 @@ export async function runSpeculativeRace({
   const strategies = ["surgical", "hardened", "adversarial"];
   const fallbackReplayCode = baseline.passed ? effectiveBuggyCode : effectiveBuggyCode;
 
+  let synthesizedCandidates = null;
+  if (!scenario && resolvedExecutionMode === "replay") {
+    try {
+      const synthMod = await import("../sandbox/synthesizer.mjs");
+      if (typeof synthMod?.synthesizeOfflineCandidates === "function") {
+        synthesizedCandidates = await synthMod.synthesizeOfflineCandidates({
+          buggyCode: effectiveBuggyCode,
+          baselineTests: effectiveBaselineTests,
+          verifier
+        });
+      }
+    } catch {
+      synthesizedCandidates = null;
+    }
+  }
+
   const generationPromises = strategies.map((strategy) => {
     const laneSpec = route.lanes[strategy];
     const scenarioCandidate = scenario?.candidates?.[strategy];
+    const synthCandidate = synthesizedCandidates?.[strategy];
     const replayCandidate = scenarioCandidate
       ? {
           rationale: scenarioCandidate.rationale,
           patchedCode: scenarioCandidate.patchedCode,
           adversarialTests: scenarioCandidate.adversarialTests || scenario?.adversarialTests || ""
         }
-      : {
-          rationale: baseline.passed
-            ? "Baseline suite already passes; preserving current implementation."
-            : `${laneSpec.label} speculative candidate.`,
-          patchedCode: fallbackReplayCode,
-          adversarialTests: scenario?.adversarialTests || ""
-        };
+      : synthCandidate && typeof synthCandidate === "object"
+        ? synthCandidate
+        : {
+            rationale: baseline.passed
+              ? "Baseline suite already passes; preserving current implementation."
+              : `${laneSpec.label} speculative candidate.`,
+            patchedCode: fallbackReplayCode,
+            adversarialTests: scenario?.adversarialTests || ""
+          };
 
     return streamPatchCandidate({
       strategy,
@@ -179,6 +199,7 @@ export async function runSpeculativeRace({
     generatedByStrategy.adversarial?.adversarialTests ||
     scenario?.candidates?.adversarial?.adversarialTests ||
     scenario?.adversarialTests ||
+    synthesizedCandidates?.adversarial?.adversarialTests ||
     "";
 
   // 4. Parallel isolated TAP sandbox verification for Round-1 lanes
@@ -237,7 +258,10 @@ export async function runSpeculativeRace({
 
   const surgicalCaughtByAdversarial =
     Boolean(surgicalLane?.passedBaseline) && !surgicalLane?.passedAdversarial;
-  const replayRepairedCode = scenario?.candidates?.surgical?.repairedCode || "";
+  const replayRepairedCode =
+    scenario?.candidates?.surgical?.repairedCode ||
+    synthesizedCandidates?.surgical?.repairedCode ||
+    "";
   const canRunCegisRepair =
     surgicalCaughtByAdversarial &&
     (Boolean(replayRepairedCode) || resolvedExecutionMode === "live");
@@ -264,6 +288,7 @@ export async function runSpeculativeRace({
         patchedCode: replayRepairedCode,
         rationale:
           scenario?.candidates?.surgical?.repairRationale ||
+          synthesizedCandidates?.surgical?.repairRationale ||
           "Round-2 CEGIS micro-repair resolving the failing adversarial counterexample."
       },
       apiKey: cleanApiKey,
@@ -382,6 +407,18 @@ export async function runSpeculativeRace({
     gatewayOrigin
   });
 
+  const attestation = createVerificationAttestation({
+    scenarioId: scenario?.id || "custom",
+    routingMode: route.routingMode,
+    executionMode: actualExecutionMode,
+    buggyCode: effectiveBuggyCode,
+    baselineTests: effectiveBaselineTests,
+    winner,
+    cegisRoundsUsed,
+    counterexamplesCaught,
+    summaryMetrics
+  });
+
   const completePayload = {
     scenarioId: scenario?.id || "custom",
     routingMode: route.routingMode,
@@ -394,7 +431,8 @@ export async function runSpeculativeRace({
     cegisRoundsUsed,
     counterexamplesCaught,
     summaryMetrics,
-    nexusConfig
+    nexusConfig,
+    attestation
   };
 
   onEvent("complete", completePayload);
