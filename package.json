@@ -1,0 +1,19 @@
+{
+  "name": "flashpoint-nexus",
+  "version": "1.0.0",
+  "description": "Sub-2-second 2-round CEGIS speculative incident patch racer, sandbox verifier, and drop-in Fireworks Nexus verification gateway.",
+  "type": "module",
+  "bin": {
+    "flashpoint": "./bin/flashpoint.mjs"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "bench": "node scripts/benchmark.mjs",
+    "cli": "node bin/flashpoint.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT"
+}
