@@ -13,7 +13,7 @@ Flashpoint exploits **Fireworks Ultra-fast (`1,200+ tok/s`)** and **Fireworks Ne
 1. **Round 1 Parallel Speculative Fan-Out**: Simultaneously streams 3 specialized lanes (`surgical`, `hardened`, and `adversarial` counterexample generator).
 2. **Parallel Isolated TAP Verification**: Runs both baseline tests and the Breaker's adversarial tests inside ephemeral `node --test --test-reporter=tap` child-process sandboxes.
 3. **Round 2 Conditional CEGIS Micro-Repair**: Whenever the fast `surgical` patch passes 100% of baseline tests but is caught by an adversarial counterexample (e.g., poisoned inflight lock on transient gateway error in `webhook-idempotency`, or negative NTP clock skew in `rate-limiter-drift`), Flashpoint feeds the exact failing TAP diagnostic back to `deepseek-v4p1-flash-1017-ultrafast` for immediate Round-2 repair and re-verification.
-4. **Pareto Winner Selection, SHA-256 Attestations & Drop-In Gateways**: Selects the minimal, 100%-verified diff, generates a canonical SHA-256 verification attestation receipt (`src/nexus/attestation.mjs`), and returns it via an interactive single-screen Workbench UI (including a **5-incident suite & ROI** simulator), a Terminal CLI (`bin/flashpoint.mjs`, including `ci --attest`), a native MCP stdio server (`flashpoint mcp`), or drop-in OpenAI (`/v1/chat/completions`) and Anthropic (`/v1/messages`) verification gateways (`flashpoint/cegis-ultrafast`, `flashpoint/nexus-auto`).
+4. **Pareto Winner Selection, SHA-256 Attestations & Drop-In Gateways**: Selects the minimal, 100%-verified diff, generates a canonical SHA-256 verification attestation receipt (`src/nexus/attestation.mjs`), and returns it via an interactive single-screen Workbench UI (including a **5-incident suite & ROI** simulator and **Spot CI (50% off)** toggle), a Terminal CLI (`bin/flashpoint.mjs`, including `ci --tier spot --attest` and `--lora`), a native MCP stdio server (`flashpoint mcp`), or drop-in OpenAI (`/v1/chat/completions`) and Anthropic (`/v1/messages`) verification gateways (`flashpoint/cegis-ultrafast`, `flashpoint/cegis-spot`, `flashpoint/nexus-auto`).
 
 **Intended User**:
 - Backend and platform engineers resolving high-severity production incidents who want mathematically/empirically verified minimal diffs and cryptographic SHA-256 CI attestation receipts before merging.
@@ -32,6 +32,9 @@ All inference is strictly restricted to Fireworks open-weight Ultra-fast and fas
 - **Lane C (`adversarial`)**: `accounts/fireworks/routers/glm-fast-latest` (`960 tok/s` target, `62 ms` TTFT)
 - **Round-2 (`cegis_repair`)**: `accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast`
 - Additional catalog router: `accounts/fireworks/routers/deepseek-flash-latest` (`890 tok/s` target, `64 ms` TTFT)
+- **Expanded Spot Tier (`50% off` Background CI, `--tier spot` / `flashpoint/cegis-spot`)**: `accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot`, `accounts/fireworks/routers/kimi-k3p1-pro-us-spot`, and `accounts/fireworks/routers/glm-5p3-us-spot`, with automatic HTTP `429`/`503` preemption fallback (`SPOT_PREEMPTION_FALLBACK_MAP`) to Ultra-fast routers.
+- **No-GPU Serverless LoRA (`--lora accounts/{acct}/models/{adapter}`)**: Pins Lane A (`surgical`) to any custom or CWE-repair Serverless LoRA adapter at base per-token pricing (`$0` idle GPU overhead).
+- **Forge-cyber-1 (Cyber Access Program) Honest Pluggability**: Detects CWE / SQL safety signals (`sql-null-filter` and unsafe patterns) and pairs Lane A's `DeepSeek-V4.1-Flash` open base with pluggable Cyber Access / Serverless LoRA routing (explicitly noting Forge-cyber-1 requires Fireworks Cyber Access Program sandbox approval).
 
 ### B. Nexus Auto Track (`--mode nexus-auto` / `flashpoint/nexus-auto`)
 Combines open-weight Ultra-fast speed with **Fireworks Nexus Auto** (`model: "auto"`):
@@ -51,6 +54,8 @@ Combines open-weight Ultra-fast speed with **Fireworks Nexus Auto** (`model: "au
   - `x-flashpoint-tok-per-sec`
   - `x-flashpoint-cost-saved-pct`
   - `x-flashpoint-execution-mode`
+  - `x-flashpoint-serving-tier`
+  - `x-flashpoint-lora-adapter` (when Serverless LoRA is active)
   - `x-flashpoint-attestation-sha256`
 - **Native MCP Server & CI SHA-256 Attestations**: `./bin/flashpoint.mjs mcp` exposes 4 JSON-RPC 2.0 tools (`flashpoint_cegis_fix`, `flashpoint_verify_sandbox`, `flashpoint_mutate_fault`, `flashpoint_nexus_route`) over clean stdio; `./bin/flashpoint.mjs ci --attest receipt.json` enforces a 100%-pass CI gate and writes canonical SHA-256 receipts (`bundleSha256`).
 - **Offline Custom AST Fault-Repair Synthesizer & Live Fleet Benchmark**: `src/sandbox/synthesizer.mjs` evaluates single-line AST/operator repairs in parallel sandbox batches for custom local/pasted code in offline replay mode; `POST /api/benchmark` streams a live 5-incident fleet sweep alongside an interactive Team ROI Simulator (`25–2,500` verified repairs/day).
