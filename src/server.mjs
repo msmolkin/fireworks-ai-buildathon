@@ -422,6 +422,7 @@ export function createAppServer({
       typeof flashpointMeta.scenarioId === "string" ? flashpointMeta.scenarioId.trim() : "";
 
     let scenario = null;
+    let matchedScenario = null;
     let scenarioId = "custom";
 
     if (requestedScenarioId === "custom") {
@@ -434,6 +435,7 @@ export function createAppServer({
           : resolveGatewayScenario(messages, flashpointMeta, scenariosMod, body.system);
 
       if (resolvedScenario) {
+        matchedScenario = resolvedScenario;
         if (
           isCodeModifiedFromScenario(
             resolvedScenario,
@@ -460,6 +462,7 @@ export function createAppServer({
           scenariosMod,
           body.system
         );
+        matchedScenario = fallbackScenario || null;
         if (
           fallbackScenario &&
           !isCodeModifiedFromScenario(
@@ -488,6 +491,7 @@ export function createAppServer({
         scenariosMod,
         body.system
       );
+      matchedScenario = resolvedScenario || null;
       if (
         resolvedScenario &&
         isCodeModifiedFromScenario(
@@ -506,10 +510,14 @@ export function createAppServer({
 
     const buggyCode =
       flashpointMeta.buggyCode ??
-      (scenario ? undefined : extractedBlocks.patchedCode || undefined);
+      (scenario
+        ? undefined
+        : extractedBlocks.patchedCode || matchedScenario?.buggyCode || undefined);
     const baselineTests =
       flashpointMeta.baselineTests ??
-      (scenario ? undefined : extractedBlocks.adversarialTests || undefined);
+      (scenario
+        ? undefined
+        : extractedBlocks.adversarialTests || matchedScenario?.baselineTests || undefined);
 
     const bodyCreds =
       body.credentials && typeof body.credentials === "object" ? body.credentials : {};
@@ -527,7 +535,7 @@ export function createAppServer({
       scenarioId,
       buggyCode,
       baselineTests,
-      stackTrace: flashpointMeta.stackTrace,
+      stackTrace: flashpointMeta.stackTrace ?? matchedScenario?.stackTrace,
       routingMode,
       servingTier,
       loraModel,
@@ -768,9 +776,9 @@ export function createAppServer({
           await runSpeculativeRace({
             scenario,
             scenarioId,
-            buggyCode: body.buggyCode,
-            baselineTests: body.baselineTests,
-            stackTrace: body.stackTrace,
+            buggyCode: body.buggyCode ?? matchedScenario?.buggyCode,
+            baselineTests: body.baselineTests ?? matchedScenario?.baselineTests,
+            stackTrace: body.stackTrace ?? matchedScenario?.stackTrace,
             routingMode: body.routingMode || "open-weight",
             servingTier,
             loraModel,
