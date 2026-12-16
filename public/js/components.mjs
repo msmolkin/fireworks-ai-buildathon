@@ -330,7 +330,7 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner, routeI
         ? `<div class="lane-stream-preview">Fallback: ${escapeHtml(fallbackText)}</div>`
         : "";
 
-      return `<tr class="lane-row" data-lane-key="${escapeHtml(key)}" data-selected="${isSelected ? "true" : "false"}" data-escalated="${isAutoEscalation ? "true" : "false"}" tabindex="0">
+      return `<tr class="lane-row" data-lane-key="${escapeHtml(key)}" data-selected="${isSelected ? "true" : "false"}" aria-selected="${isSelected ? "true" : "false"}" data-escalated="${isAutoEscalation ? "true" : "false"}" tabindex="0">
         <td>
           <div class="lane-strategy">${escapeHtml(lane.label)}${escapeHtml(winnerMark)}</div>
           <div class="lane-model" data-escalated="${isAutoEscalation ? "true" : "false"}" title="${escapeHtml(lane.modelId)}">${escapeHtml(modelLabel)}</div>
@@ -438,6 +438,15 @@ export function renderTapLog(containerEl, baselineResult, lanes, cegisRepair) {
       <h3 class="sub-title">Round 1 Hardened lane (${escapeHtml(hardened.modelId)})</h3>
       <p class="pane-meta">Baseline: ${escapeHtml(formatTestScore(hardened.baselineResult))} · Adversarial breaker: ${escapeHtml(formatTestScore(hardened.adversarialResult))}</p>
       ${renderTapCaseList(hardened.adversarialResult?.cases)}
+    </div>`);
+  }
+
+  const adversarial = lanes?.adversarial;
+  if (adversarial && (adversarial.baselineResult || adversarial.adversarialResult)) {
+    sections.push(`<div class="tap-section">
+      <h3 class="sub-title">Round 1 Adversarial Breaker (${escapeHtml(adversarial.modelId)})</h3>
+      <p class="pane-meta">Baseline: ${escapeHtml(formatTestScore(adversarial.baselineResult))} · Adversarial breaker: ${escapeHtml(formatTestScore(adversarial.adversarialResult))}</p>
+      ${renderTapCaseList(adversarial.adversarialResult?.cases)}
     </div>`);
   }
 
@@ -709,7 +718,9 @@ export function renderSuiteMatrix(
       const isRunning = res?.status === "running";
       const isDone = res && res.status !== "running";
 
-      const subtitle = isDone ? res.winnerModelId || sc.domain || "" : sc.domain || sc.id;
+      const subtitle = isDone
+        ? [res.winnerStrategy, res.winnerModelId].filter(Boolean).join(" · ") || sc.domain || ""
+        : sc.domain || sc.id;
 
       let roundsHtml = '<span class="status-muted">-</span>';
       let peakHtml = '<span class="status-muted">-</span>';
@@ -831,4 +842,31 @@ export function renderRoiSimulator(
   els.annualSpendEl.textContent = `$${Math.round(annualSpendSaved).toLocaleString()}`;
   els.hoursSavedEl.textContent = `${hoursSavedPerMonth.toFixed(1)} hrs`;
   els.basisLineEl.textContent = `Calculated from ${basisSource}.`;
+}
+
+export function renderLoraValidation(el, loraValue) {
+  if (!el) return;
+  const trimmed = String(loraValue || "").trim();
+  if (!trimmed) {
+    el.hidden = true;
+    if (typeof el.removeAttribute === "function") {
+      el.removeAttribute("data-state");
+    } else if (el.dataset) {
+      delete el.dataset.state;
+    }
+    el.textContent = "";
+    return;
+  }
+
+  el.hidden = false;
+  if (!el.dataset) {
+    el.dataset = {};
+  }
+  if (LORA_ID_REGEX.test(trimmed)) {
+    el.dataset.state = "valid";
+    el.textContent = "Active on Lane A at base per-token pricing ($0 idle GPU).";
+  } else {
+    el.dataset.state = "invalid";
+    el.textContent = "Invalid adapter format. Expected accounts/<org>/models/<adapter>.";
+  }
 }

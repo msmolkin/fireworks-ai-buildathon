@@ -336,7 +336,8 @@
 
       <div class="form-field">
         <label for="input-lora-model" class="field-label">Serverless LoRA / Cyber Adapter (optional)</label>
-        <input id="input-lora-model" type="text" class="text-input" placeholder="accounts/my-org/models/cwe-repair-lora" autocomplete="off">
+        <input id="input-lora-model" type="text" class="text-input" placeholder="accounts/my-org/models/cwe-repair-lora" autocomplete="off" aria-describedby="lora-validation-msg">
+        <p id="lora-validation-msg" class="drawer-note" aria-live="polite" hidden></p>
         <p class="drawer-note">Optional Dec 2026 Serverless LoRA (per-token base pricing, $0 idle GPU) or Forge Cyber Access adapter.</p>
       </div>
 

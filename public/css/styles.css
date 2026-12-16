@@ -11,6 +11,8 @@
   --border-hairline: #DFDDD4;
   --border-code: #2A2E35;
   --accent: #E5481A;
+  --accent-ink: #C2360D;
+  --accent-ink-hover: #A62C09;
   --accent-hover: #C93B12;
   --accent-tint: #FDF1ED;
   --pass: #147A46;
@@ -189,10 +191,16 @@ body {
   outline-offset: -1px;
 }
 
+.topbar-center .segmented-control {
+  flex-shrink: 0;
+}
+
 /* Select & Inputs */
 .scenario-select {
   height: 34px;
-  max-width: 340px;
+  min-width: 0;
+  width: 100%;
+  max-width: 320px;
   padding: 0 28px 0 10px;
   font-family: var(--font-sans);
   font-size: var(--text-sm);
@@ -246,9 +254,9 @@ button:disabled {
   gap: 8px;
   height: 36px;
   padding: 0 14px;
-  background-color: var(--accent);
+  background-color: var(--accent-ink);
   color: #FFFFFF;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-ink);
   border-radius: 6px;
   font-size: var(--text-sm);
   font-weight: 600;
@@ -257,8 +265,8 @@ button:disabled {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-color: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background-color: var(--accent-ink-hover);
+  border-color: var(--accent-ink-hover);
 }
 
 .btn-primary:active:not(:disabled) {
@@ -269,7 +277,7 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.94);
 }
 
 .btn-secondary {
@@ -349,7 +357,7 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .tour-step-title {
@@ -615,7 +623,7 @@ button:disabled {
 }
 
 .metric-val-accent {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .metric-val-pass {
@@ -836,7 +844,7 @@ button:disabled {
 }
 
 .lane-model[data-escalated="true"] {
-  color: var(--accent-hover);
+  color: var(--accent-ink);
   font-weight: 500;
 }
 
@@ -1127,7 +1135,7 @@ button:disabled {
 }
 
 .roi-metric-value.metric-val-accent {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 /* Nexus CLI grid */
@@ -1183,6 +1191,16 @@ button:disabled {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+.drawer-note[data-state="invalid"] {
+  color: var(--fail);
+  font-weight: 500;
+}
+
+.drawer-note[data-state="valid"] {
+  color: var(--pass);
+  font-weight: 500;
 }
 
 .form-field {
@@ -1350,6 +1368,11 @@ button:disabled {
     padding: 8px 11px;
     flex: 1 1 auto;
     text-align: center;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .tab-btn[aria-selected="true"] {
+    border-bottom: 2px solid var(--accent);
   }
 }
 

@@ -365,6 +365,7 @@ export function createStore() {
     },
     scenarios: [],
     selectedScenarioId: "",
+    scenarioBaseline: null,
     routingMode: initialRoutingMode,
     servingTier: initialServingTier,
     loraModel: "",
@@ -452,19 +453,30 @@ export function getEffectiveExecutionMode(state) {
   return state.credentials.apiKey || state.health.serverEnvKeyConfigured ? "live" : "replay";
 }
 
-export function getSelectedPatchData(state) {
-  if (state.mutationNotice?.diff?.unifiedDiff) {
-    return {
-      key: "mutation",
-      title: `Injected live fault (line ${state.mutationNotice.lineNumber || "?"})`,
-      modelId: state.mutationNotice.description || "mutator",
-      code: "",
-      unifiedDiff: state.mutationNotice.diff.unifiedDiff,
-      diff: state.mutationNotice.diff,
-      passedAll: false
-    };
-  }
+function normalizeLineEndings(value) {
+  return String(value ?? "").replace(/\r\n/g, "\n");
+}
 
+export function isScenarioModified(state) {
+  const id = state?.selectedScenarioId;
+  if (!id || id === "custom") return false;
+  const ref =
+    state?.scenarioBaseline?.id === id
+      ? state.scenarioBaseline
+      : (state?.scenarios || []).find((s) => s.id === id);
+  if (!ref || (ref.buggyCode == null && ref.baselineTests == null)) {
+    return false;
+  }
+  const codeModified =
+    ref.buggyCode != null &&
+    normalizeLineEndings(state.editorCode) !== normalizeLineEndings(ref.buggyCode);
+  const testsModified =
+    ref.baselineTests != null &&
+    normalizeLineEndings(state.editorTests) !== normalizeLineEndings(ref.baselineTests);
+  return codeModified || testsModified;
+}
+
+export function getSelectedPatchData(state) {
   const key = state.selectedLaneKey;
   if (key === "cegis_repair" && state.cegisRepair) {
     const r = state.cegisRepair;
@@ -479,7 +491,7 @@ export function getSelectedPatchData(state) {
     };
   }
 
-  if (key && state.lanes[key] && (state.lanes[key].patchedCode || state.lanes[key].diff)) {
+  if (key && state.lanes?.[key] && (state.lanes[key].patchedCode || state.lanes[key].diff)) {
     const lane = state.lanes[key];
     return {
       key,
@@ -515,6 +527,18 @@ export function getSelectedPatchData(state) {
       unifiedDiff: r.unifiedDiff || (r.diff && r.diff.unifiedDiff) || "",
       diff: r.diff || null,
       passedAll: Boolean(r.passedAll)
+    };
+  }
+
+  if (!state.winner && !state.selectedLaneKey && state.mutationNotice?.diff?.unifiedDiff) {
+    return {
+      key: "mutation",
+      title: `Injected live fault (line ${state.mutationNotice.lineNumber || "?"})`,
+      modelId: state.mutationNotice.description || "mutator",
+      code: "",
+      unifiedDiff: state.mutationNotice.diff.unifiedDiff,
+      diff: state.mutationNotice.diff,
+      passedAll: false
     };
   }
 

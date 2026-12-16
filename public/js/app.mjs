@@ -6,7 +6,8 @@ import {
   createStore,
   estimateLocalRoutePreview,
   getEffectiveExecutionMode,
-  getSelectedPatchData
+  getSelectedPatchData,
+  isScenarioModified
 } from "./state.mjs?v=1.3.0";
 import {
   buildV1GatewayPayload,
@@ -14,6 +15,7 @@ import {
   renderCegisRound2Banner,
   renderGatewayCurl,
   renderLaneMatrix,
+  renderLoraValidation,
   renderNexusConfig,
   renderNexusRouteStrip,
   renderRoiSimulator,
@@ -30,6 +32,8 @@ import {
 const store = createStore();
 
 const dom = {
+  topbar: document.querySelector(".topbar"),
+  workbench: document.querySelector(".workbench"),
   modeLabel: document.getElementById("execution-mode-label"),
   scenarioSelect: document.getElementById("scenario-select"),
   btnOpenKeyDrawer: document.getElementById("btn-open-key-drawer"),
@@ -98,6 +102,7 @@ const dom = {
   inputAnthropicKey: document.getElementById("input-anthropic-key"),
   inputOpenaiKey: document.getElementById("input-openai-key"),
   inputLoraModel: document.getElementById("input-lora-model"),
+  loraValidationMsg: document.getElementById("lora-validation-msg"),
   btnVerifyKey: document.getElementById("btn-verify-key"),
   btnClearKeys: document.getElementById("btn-clear-keys"),
   keyVerifyResult: document.getElementById("key-verify-result")
@@ -178,6 +183,13 @@ function render(state) {
 
   setActiveTab("left", state.leftTab);
   setActiveTab("right", state.rightTab);
+
+  if (state.scenarioBaseline && state.scenarioBaseline.id === state.selectedScenarioId && dom.scenarioMeta) {
+    const sb = state.scenarioBaseline;
+    const baseMeta = `${sb.title} · ${sb.domain} · ${sb.summary}`;
+    dom.scenarioMeta.textContent = isScenarioModified(state) ? `${baseMeta} (modified)` : baseMeta;
+  }
+  renderLoraValidation(dom.loraValidationMsg, state.loraModel);
 
   renderRouteAnalysis(dom.routeAnalysis, state.routeInfo);
   renderBaselineStatus(dom.baselineStatus, state.baselineResult, state.mutationNotice);
@@ -338,6 +350,14 @@ async function selectScenario(scenarioId) {
 
   store.setState({
     selectedScenarioId: scenario.id,
+    scenarioBaseline: {
+      id: scenario.id,
+      title: scenario.title || "",
+      domain: scenario.domain || "",
+      summary: scenario.summary || "",
+      buggyCode: scenario.buggyCode || "",
+      baselineTests: scenario.baselineTests || ""
+    },
     editorCode: scenario.buggyCode || "",
     editorTests: scenario.baselineTests || "",
     stackTrace: scenario.stackTrace || "",
@@ -446,13 +466,19 @@ function scheduleSyncNexusRoute() {
   }, 220);
 }
 
-async function fetchNexusConfig(routingMode) {
+async function fetchNexusConfig(
+  routingMode,
+  servingTier = store.getState().servingTier,
+  loraModel = store.getState().loraModel
+) {
   try {
     const res = await fetch("/api/nexus/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         routingMode,
+        servingTier,
+        loraModel,
         gatewayOrigin: window.location.origin
       })
     });
@@ -621,6 +647,7 @@ async function startRace() {
   store.setState({
     editorCode: code,
     editorTests: tests,
+    mutationNotice: null,
     racing: true,
     racePhase: "routing",
     raceError: "",
@@ -843,12 +870,14 @@ async function startRace() {
     }
   }
 
+  const modified = isScenarioModified({ ...current, editorCode: code, editorTests: tests });
+
   try {
     const res = await fetch("/api/race", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scenarioId: current.selectedScenarioId || undefined,
+        scenarioId: modified ? undefined : current.selectedScenarioId || undefined,
         buggyCode: code,
         baselineTests: tests,
         stackTrace: current.stackTrace,
@@ -905,8 +934,13 @@ async function testV1Gateway() {
   dom.btnTestV1.textContent = "Testing /v1...";
 
   try {
+    const modified = isScenarioModified({
+      ...state,
+      editorCode: dom.editorCode.value,
+      editorTests: dom.editorTests.value
+    });
     const payload = buildV1GatewayPayload(
-      state.selectedScenarioId,
+      modified ? undefined : state.selectedScenarioId,
       dom.editorCode.value,
       dom.editorTests.value,
       state.routingMode,
@@ -1149,13 +1183,23 @@ async function verifyFireworksKey() {
   }
 }
 
+function setBackgroundInert(isInert) {
+  for (const el of [dom.topbar, dom.tourBanner, dom.workbench]) {
+    if (el) {
+      el.inert = Boolean(isInert);
+    }
+  }
+}
+
 function openKeyDrawer() {
+  setBackgroundInert(true);
   dom.drawerBackdrop.hidden = false;
   dom.drawer.hidden = false;
   dom.inputFwKey.focus();
 }
 
 function closeKeyDrawer() {
+  setBackgroundInert(false);
   dom.drawerBackdrop.hidden = true;
   dom.drawer.hidden = true;
   dom.btnOpenKeyDrawer.focus();
@@ -1202,10 +1246,13 @@ async function compareBothTracks() {
   const current = store.getState();
   if (current.racing || current.comparingTracks) return;
 
+  const startingTrack = current.routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+  const otherTrack = startingTrack === "nexus-auto" ? "open-weight" : "nexus-auto";
+
   store.setState({ comparingTracks: true });
 
   try {
-    for (const track of ["open-weight", "nexus-auto"]) {
+    for (const track of [otherTrack, startingTrack]) {
       const latest = store.getState();
       store.setState({
         routingMode: track,
@@ -1220,7 +1267,7 @@ async function compareBothTracks() {
           latest.loraModel
         )
       });
-      fetchNexusConfig(track);
+      fetchNexusConfig(track, latest.servingTier, latest.loraModel);
       await startRace();
     }
   } finally {
@@ -1305,6 +1352,7 @@ function wireEvents() {
           trackComparison: { "open-weight": null, "nexus-auto": null },
           routeInfo: nextRouteInfo
         });
+        fetchNexusConfig(state.routingMode, servingTier, state.loraModel);
         startRace();
         return;
       }
@@ -1322,6 +1370,7 @@ function wireEvents() {
         velocity: createInitialVelocity(),
         routeInfo: nextRouteInfo
       });
+      fetchNexusConfig(state.routingMode, servingTier, state.loraModel);
       syncNexusRoute(state.routingMode, servingTier, state.loraModel);
     });
   }
@@ -1378,6 +1427,8 @@ function wireEvents() {
         patch.lanes = createDefaultLanes(state.routingMode, state.servingTier, loraModel);
       }
       store.setState(patch);
+      renderLoraValidation(dom.loraValidationMsg, loraModel);
+      fetchNexusConfig(state.routingMode, state.servingTier, loraModel);
       scheduleSyncNexusRoute();
     });
   }
@@ -1533,6 +1584,8 @@ function wireEvents() {
       patch.lanes = createDefaultLanes(state.routingMode, state.servingTier, "");
     }
     store.setState(patch);
+    renderLoraValidation(dom.loraValidationMsg, "");
+    fetchNexusConfig(state.routingMode, state.servingTier, "");
     syncNexusRoute(state.routingMode, state.servingTier, "");
   });
 
@@ -1623,7 +1676,8 @@ async function boot() {
     render(store.getState());
   }
 
-  fetchNexusConfig(store.getState().routingMode);
+  const bootState = store.getState();
+  fetchNexusConfig(bootState.routingMode, bootState.servingTier, bootState.loraModel);
 }
 
 boot();
