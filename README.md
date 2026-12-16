@@ -241,3 +241,4 @@ claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp
 - [Buildathon Submission](docs/SUBMISSION.md)
 - [2-Minute Demo Script](docs/DEMO_SCRIPT.md)
 - [Technical Spec](SPEC.md)
+- [Session Continuity & Pickup Guide](docs/SESSION_CONTINUITY.md)
