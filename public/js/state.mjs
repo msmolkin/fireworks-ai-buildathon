@@ -163,34 +163,121 @@ export function createDefaultLanes(routingMode = "open-weight") {
   };
 }
 
-export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = "", routingMode = "open-weight") {
-  const combined = `${code}\n${tests}\n${stackTrace}`;
-  const lineCount = code ? code.split("\n").length : 0;
-  const asyncMatches = combined.match(/\b(async|await|Promise|setTimeout|setInterval|Map|Set|finally|catch)\b/g) || [];
-  const branchMatches = combined.match(/\b(if|else|switch|case|for|while|try)\b/g) || [];
-  const signals = [];
-  if (/\b(async|await|Promise)\b/.test(combined)) signals.push("Async concurrency primitives");
-  if (/\b(Map|Set|lock|inflight|idempoten)/i.test(combined)) signals.push("Shared mutable state / lock lifecycle");
-  if (/\b(sql|select|where|query|param)/i.test(combined)) signals.push("Query parameterization / escaping");
-  if (/\b(stream|chunk|buffer|sse|delimiter)/i.test(combined)) signals.push("Streaming frame boundary parsing");
-  if (/\b(rate|bucket|refill|clock|Date\.now|nowMs)/i.test(combined)) signals.push("Clock & token bucket arithmetic");
-  if (signals.length === 0) signals.push("Standard synchronous module");
+const NEXUS_AUTO_ESCALATION_THRESHOLD = 70;
 
-  const rawScore = Math.min(
-    98,
-    Math.max(18, Math.round(lineCount * 0.7 + asyncMatches.length * 4 + branchMatches.length * 2.5))
+const LOCAL_MODEL_PRICING = {
+  "deepseek-v4p1-flash-1017-ultrafast": { inputPer1M: 0.25, outputPer1M: 0.65 },
+  "kimi-k3p1-pro-ultrafast": { inputPer1M: 0.45, outputPer1M: 1.25 },
+  "glm-fast-latest": { inputPer1M: 0.30, outputPer1M: 0.90 },
+  auto: { inputPer1M: 0.85, outputPer1M: 2.40 },
+  "frontier-45tps": { inputPer1M: 3.00, outputPer1M: 15.00 }
+};
+
+function estimateLocalCostUsd(modelId, promptTokens = 0, completionTokens = 0) {
+  const spec = LOCAL_MODEL_PRICING[modelId] || LOCAL_MODEL_PRICING["deepseek-v4p1-flash-1017-ultrafast"];
+  const inputCost = (Math.max(0, promptTokens) / 1_000_000) * spec.inputPer1M;
+  const outputCost = (Math.max(0, completionTokens) / 1_000_000) * spec.outputPer1M;
+  return Number((inputCost + outputCost).toFixed(6));
+}
+
+const LOCAL_SIGNAL_RULES = [
+  { id: "async-concurrency", pattern: /\b(async|await|Promise|setTimeout|setInterval|queueMicrotask)\b/ },
+  { id: "shared-state-synchronization", pattern: /\b(Map|Set|WeakMap|lock|inflight|mutex|semaphore|queue)\b/i },
+  { id: "sql-query-construction", pattern: /\b(SELECT|INSERT|UPDATE|DELETE|WHERE|SQL|NULL|IN\s*\()\b/i },
+  { id: "streaming-boundary-parsing", pattern: /\b(stream|chunk|buffer|split|SSE|Readable|Transform|decoder)\b/i },
+  { id: "temporal-clock-sensitivity", pattern: /\b(Date\.now|performance\.now|timeout|TTL|rate|bucket|clock|drift)\b/i },
+  { id: "error-rollback-paths", pattern: /\b(try|catch|finally|throw|reject|Error)\b/ }
+];
+
+export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = "", routingMode = "open-weight") {
+  const normalizedMode = routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+  const src = String(code || "");
+  const testSrc = String(tests || "");
+  const trace = String(stackTrace || "");
+  const combined = `${src}\n${trace}`;
+
+  const lineCount = src.trim().length === 0 ? 0 : src.split(/\r?\n/).length;
+  const asyncMatches = combined.match(/\b(async|await|Promise|setTimeout|setInterval|queueMicrotask)\b/g) || [];
+  const branchMatches = src.match(/\b(if|else|switch|case|for|while|do|try|catch|finally)\b|[?:]|&&|\|\|/g) || [];
+  const signals = [];
+  for (const rule of LOCAL_SIGNAL_RULES) {
+    if (rule.pattern.test(combined)) {
+      signals.push(rule.id);
+    }
+  }
+  if (branchMatches.length >= 6) {
+    signals.push("high-branching-density");
+  }
+  if (lineCount >= 25) {
+    signals.push("multi-function-surface");
+  }
+
+  const rawScore =
+    lineCount === 0 && trace.trim().length === 0
+      ? 0
+      : Math.round(lineCount * 0.8 + asyncMatches.length * 6 + branchMatches.length * 2.5 + signals.length * 7);
+  const score = Math.max(0, Math.min(100, rawScore));
+
+  const totalChars = src.length + testSrc.length + trace.length;
+  const estimatedPromptTokens = totalChars === 0 ? 0 : 320 + Math.ceil(totalChars / 3.8);
+
+  const escalatedToFrontier =
+    normalizedMode === "nexus-auto" && score >= NEXUS_AUTO_ESCALATION_THRESHOLD;
+  const openWeightTokenSharePct =
+    normalizedMode === "open-weight" ? 100 : escalatedToFrontier ? 74 : 100;
+
+  let autoResolutionLabel = "Pinned 100% open-weight (zero closed-model calls)";
+  if (normalizedMode === "nexus-auto") {
+    autoResolutionLabel = escalatedToFrontier
+      ? 'Escalates Lane B via model "auto" (score >= 70 concurrency/rollback risk)'
+      : 'Kept 100% open-weight by model "auto" (score < 70 threshold, $0 frontier spend)';
+  }
+
+  const promptTokens = estimatedPromptTokens || 320;
+  const openWeightCost = Number(
+    (
+      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 420) +
+      estimateLocalCostUsd("kimi-k3p1-pro-ultrafast", promptTokens, 480) +
+      estimateLocalCostUsd("glm-fast-latest", promptTokens, 450) +
+      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 500)
+    ).toFixed(6)
   );
+  const escalatedCost = Number(
+    (
+      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 420) +
+      estimateLocalCostUsd("auto", promptTokens, 480) +
+      estimateLocalCostUsd("glm-fast-latest", promptTokens, 450) +
+      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 500)
+    ).toFixed(6)
+  );
+  const estimatedTrackCostUsd = escalatedToFrontier ? escalatedCost : openWeightCost;
+  const estimatedFrontierCostUsd = estimateLocalCostUsd("frontier-45tps", promptTokens * 4, 1850);
+  const estimatedSavingsPct =
+    estimatedFrontierCostUsd > 0
+      ? Number((((estimatedFrontierCostUsd - estimatedTrackCostUsd) / estimatedFrontierCostUsd) * 100).toFixed(1))
+      : 0;
 
   return {
-    routingMode,
+    routingMode: normalizedMode,
     complexity: {
-      score: rawScore,
+      score,
       lineCount,
       asyncCount: asyncMatches.length,
       branchCount: branchMatches.length,
-      signals
+      signals,
+      estimatedPromptTokens
     },
-    lanes: createDefaultLanes(routingMode)
+    nexusDecision: {
+      threshold: NEXUS_AUTO_ESCALATION_THRESHOLD,
+      escalatedToFrontier,
+      openWeightTokenSharePct,
+      autoResolutionLabel,
+      estimatedTrackCostUsd,
+      estimatedOpenWeightCostUsd: openWeightCost,
+      estimatedFrontierCostUsd,
+      estimatedSavingsPct
+    },
+    lanes: createDefaultLanes(normalizedMode)
   };
 }
 
@@ -256,6 +343,8 @@ export function createStore() {
       done: false
     },
     selectedLaneKey: null,
+    trackComparison: { "open-weight": null, "nexus-auto": null },
+    comparingTracks: false,
     v1Result: null,
     v1Loading: false,
     suiteRunning: false,
