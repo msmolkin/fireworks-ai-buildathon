@@ -165,8 +165,9 @@
         <div class="tablist" role="tablist" aria-label="Verification output tabs">
           <button type="button" role="tab" id="tab-right-diff" aria-selected="true" aria-controls="panel-right-diff" class="tab-btn">Verified unified diff</button>
           <button type="button" role="tab" id="tab-right-tap" aria-selected="false" aria-controls="panel-right-tap" class="tab-btn">TAP sandbox &amp; CEGIS log</button>
-          <button type="button" role="tab" id="tab-right-v1" aria-selected="false" aria-controls="panel-right-v1" class="tab-btn">OpenAI /v1 gateway</button>
+          <button type="button" role="tab" id="tab-right-v1" aria-selected="false" aria-controls="panel-right-v1" class="tab-btn">Dual /v1 gateway</button>
           <button type="button" role="tab" id="tab-right-nexus" aria-selected="false" aria-controls="panel-right-nexus" class="tab-btn">Fireworks Nexus CLI</button>
+          <button type="button" role="tab" id="tab-right-suite" aria-selected="false" aria-controls="panel-right-suite" class="tab-btn">5-incident suite &amp; ROI</button>
         </div>
 
         <div class="pane-body inspector-body">
@@ -174,6 +175,7 @@
             <div class="inspector-toolbar">
               <div id="diff-meta" class="inspector-meta">Select a lane above or run a CEGIS race to inspect its verified diff.</div>
               <div class="inspector-actions">
+                <button type="button" id="btn-download-receipt" class="btn-secondary" disabled>Download receipt</button>
                 <button type="button" id="btn-copy-diff" class="btn-secondary">Copy diff</button>
                 <button type="button" id="btn-apply-fix" class="btn-secondary" disabled>Apply fix to editor</button>
               </div>
@@ -187,12 +189,22 @@
 
           <div id="panel-right-v1" role="tabpanel" aria-labelledby="tab-right-v1" class="tabpanel" hidden>
             <div class="inspector-toolbar">
-              <div class="inspector-meta">Drop-in OpenAI-compatible verification proxy returning x-flashpoint-* telemetry headers.</div>
+              <div class="segmented-control" role="radiogroup" aria-label="Gateway protocol">
+                <label class="segment-option">
+                  <input type="radio" name="v1-protocol" value="openai" checked>
+                  <span>OpenAI /v1/chat/completions</span>
+                </label>
+                <label class="segment-option">
+                  <input type="radio" name="v1-protocol" value="anthropic">
+                  <span>Anthropic /v1/messages</span>
+                </label>
+              </div>
               <div class="inspector-actions">
                 <button type="button" id="btn-copy-v1-curl" class="btn-secondary">Copy curl</button>
                 <button type="button" id="btn-test-v1" class="btn-secondary">Test /v1 gateway</button>
               </div>
             </div>
+            <p id="v1-protocol-meta" class="inspector-meta v1-protocol-meta">Drop-in OpenAI and Anthropic verification proxy returning x-flashpoint-* telemetry and SHA-256 attestation headers.</p>
             <pre id="v1-curl-pre" class="code-pre"></pre>
             <div id="v1-response-wrap" class="v1-response-wrap" hidden>
               <h3 class="sub-title">Response verification headers &amp; payload</h3>
@@ -216,6 +228,10 @@
                   <input type="radio" name="nexus-harness" value="opencode">
                   <span>nexus opencode</span>
                 </label>
+                <label class="segment-option">
+                  <input type="radio" name="nexus-harness" value="mcp">
+                  <span>MCP server</span>
+                </label>
               </div>
               <div class="inspector-actions">
                 <button type="button" id="btn-copy-nexus-cmd" class="btn-secondary">Copy commands</button>
@@ -230,6 +246,59 @@
               <div class="nexus-block">
                 <h3 id="nexus-cfg-title" class="sub-title">Generated configuration</h3>
                 <pre id="nexus-cfg-pre" class="code-pre"></pre>
+              </div>
+            </div>
+          </div>
+
+          <div id="panel-right-suite" role="tabpanel" aria-labelledby="tab-right-suite" class="tabpanel" hidden>
+            <div class="inspector-toolbar">
+              <div id="suite-status-line" class="inspector-meta" aria-live="polite">Run all 5 production incidents through 2-round CEGIS verification.</div>
+              <div class="inspector-actions">
+                <button type="button" id="btn-run-suite" class="btn-secondary">Run 5-incident suite</button>
+              </div>
+            </div>
+
+            <div class="suite-matrix-wrap">
+              <table class="lane-table suite-table" aria-label="5-incident benchmark suite">
+                <thead>
+                  <tr>
+                    <th scope="col">Scenario</th>
+                    <th scope="col">Rounds</th>
+                    <th scope="col">Peak tok/s</th>
+                    <th scope="col">Wall</th>
+                    <th scope="col">TAP</th>
+                    <th scope="col">SHA-256</th>
+                  </tr>
+                </thead>
+                <tbody id="suite-table-body"></tbody>
+              </table>
+            </div>
+
+            <div class="roi-simulator" aria-labelledby="heading-roi">
+              <div class="roi-header">
+                <h3 id="heading-roi" class="sub-title">Team ROI simulator</h3>
+                <p id="roi-basis-line" class="pane-meta">Calculated from 15.3x speedup and 92% cost reduction vs 45 tok/s closed frontier baseline.</p>
+              </div>
+
+              <div class="roi-controls-row">
+                <label for="roi-slider" class="roi-slider-label">Verified repairs / day</label>
+                <input type="range" id="roi-slider" class="roi-slider" min="25" max="2500" step="25" value="250">
+                <span id="roi-repairs-value" class="roi-slider-value tabular">250 / day</span>
+              </div>
+
+              <div id="roi-metrics-grid" class="roi-metrics-grid" aria-live="polite">
+                <div class="roi-metric-cell">
+                  <span class="roi-metric-label">Monthly spend saved</span>
+                  <span id="roi-monthly-spend" class="roi-metric-value metric-val-pass tabular">$248</span>
+                </div>
+                <div class="roi-metric-cell">
+                  <span class="roi-metric-label">Annual spend saved</span>
+                  <span id="roi-annual-spend" class="roi-metric-value metric-val-pass tabular">$2,981</span>
+                </div>
+                <div class="roi-metric-cell">
+                  <span class="roi-metric-label">Engineering hours saved / month</span>
+                  <span id="roi-hours-saved" class="roi-metric-value metric-val-accent tabular">30.5 hrs</span>
+                </div>
               </div>
             </div>
           </div>
