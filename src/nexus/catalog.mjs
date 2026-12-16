@@ -1,27 +1,38 @@
 import {
   FIREWORKS_DEFAULT_BASE_URL,
   MODELS,
+  SPOT_PREEMPTION_FALLBACK_MAP,
   STRATEGIES,
   VIRTUAL_GATEWAY_MODELS,
   estimateCostUsd,
-  estimateFrontierBaseline
+  estimateFrontierBaseline,
+  isValidFireworksLoraId
 } from "../contracts.mjs";
 
 export {
   FIREWORKS_DEFAULT_BASE_URL,
   MODELS,
+  SPOT_PREEMPTION_FALLBACK_MAP,
   STRATEGIES,
   VIRTUAL_GATEWAY_MODELS,
   estimateCostUsd,
-  estimateFrontierBaseline
+  estimateFrontierBaseline,
+  isValidFireworksLoraId
 };
 
 /**
  * List available Fireworks / Nexus models from the catalog.
  */
-export function listModels({ openWeightOnly = false, includeBaseline = false } = {}) {
+export function listModels({
+  openWeightOnly = false,
+  includeBaseline = false,
+  includeSpot = false
+} = {}) {
   return Object.values(MODELS).filter((model) => {
     if (!includeBaseline && model.id === "frontier-45tps") {
+      return false;
+    }
+    if (!includeSpot && model.servingTier === "spot") {
       return false;
     }
     if (openWeightOnly && !model.openWeight) {

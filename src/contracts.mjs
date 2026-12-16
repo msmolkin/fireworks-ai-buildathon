@@ -15,6 +15,12 @@ export const VIRTUAL_GATEWAY_MODELS = Object.freeze([
     id: "flashpoint/nexus-auto",
     routingMode: "nexus-auto",
     description: "2-round CEGIS speculative verification combining Fireworks Nexus Auto and Ultra-fast routers."
+  }),
+  Object.freeze({
+    id: "flashpoint/cegis-spot",
+    routingMode: "open-weight",
+    servingTier: "spot",
+    description: "2-round CEGIS verification using Fireworks 50%-off Spot routers for discounted background CI."
   })
 ]);
 
@@ -69,6 +75,48 @@ export const MODELS = Object.freeze({
     ttftMs: 64,
     inputPer1M: 0.20,
     outputPer1M: 0.55,
+    contextWindow: 131072
+  }),
+  "deepseek-v4p1-flash-1017-us-spot": Object.freeze({
+    id: "deepseek-v4p1-flash-1017-us-spot",
+    apiModel: "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot",
+    label: "DeepSeek V4.1 Flash (US Spot 50% off)",
+    provider: "Fireworks AI",
+    tier: "Spot (50% off)",
+    servingTier: "spot",
+    openWeight: true,
+    targetTokPerSec: 620,
+    ttftMs: 110,
+    inputPer1M: 0.10,
+    outputPer1M: 0.28,
+    contextWindow: 131072
+  }),
+  "kimi-k3p1-pro-us-spot": Object.freeze({
+    id: "kimi-k3p1-pro-us-spot",
+    apiModel: "accounts/fireworks/routers/kimi-k3p1-pro-us-spot",
+    label: "Kimi K3.1 Pro (US Spot 50% off)",
+    provider: "Fireworks AI",
+    tier: "Spot (50% off)",
+    servingTier: "spot",
+    openWeight: true,
+    targetTokPerSec: 540,
+    ttftMs: 125,
+    inputPer1M: 0.18,
+    outputPer1M: 0.52,
+    contextWindow: 131072
+  }),
+  "glm-5p3-us-spot": Object.freeze({
+    id: "glm-5p3-us-spot",
+    apiModel: "accounts/fireworks/routers/glm-5p3-us-spot",
+    label: "GLM 5.3 (US Spot 50% off)",
+    provider: "Fireworks AI",
+    tier: "Spot (50% off)",
+    servingTier: "spot",
+    openWeight: true,
+    targetTokPerSec: 580,
+    ttftMs: 120,
+    inputPer1M: 0.12,
+    outputPer1M: 0.36,
     contextWindow: 131072
   }),
   auto: Object.freeze({
@@ -131,11 +179,33 @@ export const STRATEGIES = Object.freeze({
   })
 });
 
+export const SPOT_PREEMPTION_FALLBACK_MAP = Object.freeze({
+  "deepseek-v4p1-flash-1017-us-spot": "deepseek-v4p1-flash-1017-ultrafast",
+  "kimi-k3p1-pro-us-spot": "kimi-k3p1-pro-ultrafast",
+  "glm-5p3-us-spot": "glm-fast-latest"
+});
+
+const FIREWORKS_LORA_ID_REGEX = /^accounts\/[a-zA-Z0-9_-]+\/models\/[a-zA-Z0-9._-]+$/;
+
+const SERVERLESS_LORA_RATE = Object.freeze({
+  inputPer1M: 0.25,
+  outputPer1M: 0.65
+});
+
+/**
+ * Validate a Fireworks No-GPU Serverless LoRA adapter identifier (`accounts/{acct}/models/{lora}`).
+ */
+export function isValidFireworksLoraId(id) {
+  return typeof id === "string" && FIREWORKS_LORA_ID_REGEX.test(id);
+}
+
 /**
  * Estimate inference cost in USD for a model ID and token counts.
  */
 export function estimateCostUsd(modelId, promptTokens = 0, completionTokens = 0) {
-  const spec = MODELS[modelId] || MODELS["deepseek-v4p1-flash-1017-ultrafast"];
+  const spec = isValidFireworksLoraId(modelId)
+    ? SERVERLESS_LORA_RATE
+    : MODELS[modelId] || MODELS["deepseek-v4p1-flash-1017-ultrafast"];
   const inputCost = (Math.max(0, promptTokens) / 1_000_000) * spec.inputPer1M;
   const outputCost = (Math.max(0, completionTokens) / 1_000_000) * spec.outputPer1M;
   return Number((inputCost + outputCost).toFixed(6));

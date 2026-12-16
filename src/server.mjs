@@ -34,6 +34,8 @@ const EXPOSE_HEADERS = [
   "x-flashpoint-tok-per-sec",
   "x-flashpoint-cost-saved-pct",
   "x-flashpoint-execution-mode",
+  "x-flashpoint-serving-tier",
+  "x-flashpoint-lora-adapter",
   "x-flashpoint-attestation-sha256"
 ].join(", ");
 
@@ -189,15 +191,20 @@ function resolveGatewayScenario(messages = [], flashpointMeta = {}, scenariosMod
 function buildFlashpointHeaders(raceResult) {
   const winner = raceResult.winner || {};
   const metrics = raceResult.summaryMetrics || {};
-  return {
+  const headers = {
     "x-flashpoint-winner-model": String(winner.apiModel || winner.modelId || "unknown"),
     "x-flashpoint-cegis-rounds": String(raceResult.cegisRoundsUsed ?? 1),
     "x-flashpoint-tests-passed": `${winner.totalTestsPassed ?? 0}/${winner.totalTestsRun ?? 0}`,
     "x-flashpoint-tok-per-sec": String(winner.tokPerSec ?? metrics.peakTokPerSec ?? 0),
     "x-flashpoint-cost-saved-pct": String(metrics.costSavedPct ?? 0),
     "x-flashpoint-execution-mode": String(raceResult.executionMode || "replay"),
+    "x-flashpoint-serving-tier": String(raceResult.servingTier || "ultrafast"),
     "x-flashpoint-attestation-sha256": String(raceResult.attestation?.digests?.bundleSha256 || "")
   };
+  if (raceResult.loraAdapter) {
+    headers["x-flashpoint-lora-adapter"] = String(raceResult.loraAdapter);
+  }
+  return headers;
 }
 
 function buildFlashpointMeta(raceResult) {
@@ -206,6 +213,8 @@ function buildFlashpointMeta(raceResult) {
   return {
     scenarioId: raceResult.scenarioId,
     routingMode: raceResult.routingMode,
+    servingTier: raceResult.servingTier || "ultrafast",
+    loraAdapter: raceResult.loraAdapter || null,
     executionMode: raceResult.executionMode,
     cegisRoundsUsed: raceResult.cegisRoundsUsed,
     counterexamplesCaught: raceResult.counterexamplesCaught,
@@ -214,6 +223,31 @@ function buildFlashpointMeta(raceResult) {
     summaryMetrics: metrics,
     attestation: raceResult.attestation
   };
+}
+
+function resolveServingAndLoraOptions(body = {}, requestedModel = "") {
+  const flashpointMeta =
+    body.flashpoint && typeof body.flashpoint === "object" ? body.flashpoint : {};
+  const bodyCreds =
+    body.credentials && typeof body.credentials === "object" ? body.credentials : {};
+
+  const servingTier =
+    flashpointMeta.servingTier === "spot" ||
+    body.servingTier === "spot" ||
+    requestedModel === "flashpoint/cegis-spot" ||
+    requestedModel.endsWith("-us-spot")
+      ? "spot"
+      : "ultrafast";
+
+  const loraModel = String(
+    body.loraModel ||
+      flashpointMeta.loraModel ||
+      bodyCreds.loraModel ||
+      process.env.FIREWORKS_LORA_ADAPTER ||
+      ""
+  ).trim();
+
+  return { servingTier, loraModel };
 }
 
 function resolveGatewayCredentials(req, bodyCreds = {}, fallbackKey = "") {
@@ -348,6 +382,7 @@ export function createAppServer({
       requestedModel === "auto"
         ? "nexus-auto"
         : "open-weight";
+    const { servingTier, loraModel } = resolveServingAndLoraOptions(body, requestedModel);
 
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const userText = [
@@ -379,6 +414,8 @@ export function createAppServer({
       baselineTests,
       stackTrace: flashpointMeta.stackTrace,
       routingMode,
+      servingTier,
+      loraModel,
       executionMode: forceReplay ? "replay" : flashpointMeta.executionMode || "auto",
       credentials,
       verifier: verifierMod,
@@ -493,11 +530,14 @@ export function createAppServer({
       // 4b. Nexus Router Intelligence Preview
       if (method === "POST" && pathname === "/api/nexus/route") {
         const body = await readJsonBody(req);
+        const { servingTier, loraModel } = resolveServingAndLoraOptions(body);
         const route = routeIncident({
           buggyCode: body.buggyCode ?? "",
           baselineTests: body.baselineTests ?? "",
           stackTrace: body.stackTrace ?? "",
-          routingMode: body.routingMode || "open-weight"
+          routingMode: body.routingMode || "open-weight",
+          servingTier,
+          loraModel
         });
         sendJson(res, 200, route);
         return;
@@ -594,6 +634,8 @@ export function createAppServer({
           closed = true;
         });
 
+        const { servingTier, loraModel } = resolveServingAndLoraOptions(body);
+
         try {
           await runSpeculativeRace({
             scenario,
@@ -601,6 +643,8 @@ export function createAppServer({
             baselineTests: body.baselineTests,
             stackTrace: body.stackTrace,
             routingMode: body.routingMode || "open-weight",
+            servingTier,
+            loraModel,
             executionMode: headerKey === "__FORCE_REPLAY__" ? "replay" : body.executionMode || "auto",
             credentials: {
               apiKey,
@@ -670,6 +714,7 @@ export function createAppServer({
         );
 
         const routingMode = body.routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+        const { servingTier, loraModel } = resolveServingAndLoraOptions(body);
         const requestedExecutionMode = forceReplay ? "replay" : body.executionMode || "auto";
         const suiteExecutionMode =
           requestedExecutionMode === "replay" ? "replay" : credentials.apiKey ? "live" : "replay";
@@ -692,6 +737,8 @@ export function createAppServer({
           writeSseEvent(res, "suite_start", {
             totalScenarios: scenarios.length,
             routingMode,
+            servingTier,
+            loraAdapter: loraModel || null,
             executionMode: suiteExecutionMode
           });
 
@@ -713,6 +760,8 @@ export function createAppServer({
             const raceResult = await runSpeculativeRace({
               scenario,
               routingMode,
+              servingTier,
+              loraModel,
               executionMode: requestedExecutionMode,
               credentials,
               verifier: verifierMod,
@@ -807,15 +856,17 @@ export function createAppServer({
           created,
           owned_by: "flashpoint",
           routing_mode: vm.routingMode,
+          serving_tier: vm.servingTier || "ultrafast",
           description: vm.description
         }));
 
-        const catalogEntries = listModels().map((m) => ({
+        const catalogEntries = listModels({ includeSpot: true }).map((m) => ({
           id: m.id,
           object: "model",
           created,
           owned_by: m.provider.toLowerCase().replace(/\s+/g, "-"),
           api_model: m.apiModel,
+          serving_tier: m.servingTier || "ultrafast",
           open_weight: m.openWeight,
           target_tok_per_sec: m.targetTokPerSec
         }));

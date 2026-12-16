@@ -63,6 +63,8 @@ export async function runSpeculativeRace({
   baselineTests,
   stackTrace,
   routingMode = "open-weight",
+  servingTier = "ultrafast",
+  loraModel = "",
   executionMode = "auto",
   credentials = {},
   verifier,
@@ -77,17 +79,23 @@ export async function runSpeculativeRace({
   const effectiveBuggyCode = buggyCode ?? scenario?.buggyCode ?? "";
   const effectiveBaselineTests = baselineTests ?? scenario?.baselineTests ?? "";
   const effectiveStackTrace = stackTrace ?? scenario?.stackTrace ?? "";
+  const effectiveServingTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const effectiveLoraModel = String(
+    loraModel || credentials?.loraModel || process.env.FIREWORKS_LORA_ADAPTER || ""
+  ).trim();
 
   const cleanApiKey = String(credentials?.apiKey || "").trim();
   const resolvedExecutionMode =
     executionMode === "replay" ? "replay" : cleanApiKey ? "live" : "replay";
 
-  // 1. Route incident across Fireworks Nexus / Ultra-fast lanes
+  // 1. Route incident across Fireworks Nexus / Ultra-fast / Spot / LoRA lanes
   const route = routeIncident({
     buggyCode: effectiveBuggyCode,
     baselineTests: effectiveBaselineTests,
     stackTrace: effectiveStackTrace,
-    routingMode
+    routingMode,
+    servingTier: effectiveServingTier,
+    loraModel: effectiveLoraModel
   });
 
   const routeLanesList = ["surgical", "hardened", "adversarial"].map((strategy) => {
@@ -100,14 +108,18 @@ export async function runSpeculativeRace({
       apiModel: lane.apiModel,
       modelLabel: lane.modelLabel,
       openWeight: lane.openWeight,
+      isLora: Boolean(lane.isLora),
       targetTokPerSec: lane.targetTokPerSec
     };
   });
 
   onEvent("route", {
     routingMode: route.routingMode,
+    servingTier: route.servingTier,
+    loraAdapter: route.loraAdapter,
     executionMode: resolvedExecutionMode,
     complexity: route.complexity,
+    nexusDecision: route.nexusDecision,
     rationale: route.rationale,
     lanes: routeLanesList
   });
@@ -241,6 +253,8 @@ export async function runSpeculativeRace({
         promptTokens: gen.promptTokens,
         costUsd: gen.costUsd,
         executionMode: gen.executionMode,
+        preemptionFallback: Boolean(gen.preemptionFallback),
+        preemptedFromModel: gen.preemptedFromModel || null,
         fallbackReason: gen.fallbackReason
       };
 
@@ -347,6 +361,8 @@ export async function runSpeculativeRace({
       promptTokens: repairGen.promptTokens,
       costUsd: repairGen.costUsd,
       executionMode: repairGen.executionMode,
+      preemptionFallback: Boolean(repairGen.preemptionFallback),
+      preemptedFromModel: repairGen.preemptedFromModel || null,
       fallbackReason: repairGen.fallbackReason
     };
 
@@ -423,6 +439,8 @@ export async function runSpeculativeRace({
   const completePayload = {
     scenarioId: scenario?.id || "custom",
     routingMode: route.routingMode,
+    servingTier: route.servingTier,
+    loraAdapter: route.loraAdapter,
     executionMode: actualExecutionMode,
     route,
     baseline,

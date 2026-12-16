@@ -244,7 +244,7 @@ function makeMockVerifier() {
 test("catalog re-exports contracts, filters open-weight models, and compares vs 45 tok/s frontier", () => {
   assert.ok(MODELS["deepseek-v4p1-flash-1017-ultrafast"]);
   assert.ok(STRATEGIES.cegis_repair);
-  assert.equal(VIRTUAL_GATEWAY_MODELS.length, 2);
+  assert.equal(VIRTUAL_GATEWAY_MODELS.length, 3);
   assert.equal(FIREWORKS_DEFAULT_BASE_URL, "https://api.fireworks.ai/inference/v1");
   assert.ok(estimateCostUsd("deepseek-v4p1-flash-1017-ultrafast", 1000, 1000) > 0);
   assert.ok(estimateFrontierBaseline({ completionTokens: 1000 }).wallMs > 20000);
@@ -599,7 +599,7 @@ test("createAppServer serves static assets, blocks path traversal, and implement
     // Health
     const health = await (await fetch(`${base}/api/health`)).json();
     assert.equal(health.ok, true);
-    assert.equal(health.virtualModels.length, 2);
+    assert.equal(health.virtualModels.length, 3);
 
     // Scenarios
     const scenariosBody = await (await fetch(`${base}/api/scenarios`)).json();
