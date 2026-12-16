@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flashpoint | Sub-2s CEGIS Patch Racer &amp; Fireworks Nexus Gateway</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-wordmark">Flashpoint</span>
+      <span class="header-divider" aria-hidden="true"></span>
+      <span id="execution-mode-label" class="mode-status" aria-live="polite">Recorded benchmark replay</span>
+    </div>
+
+    <div class="topbar-center">
+      <div class="segmented-control" role="radiogroup" aria-label="Routing track">
+        <label class="segment-option">
+          <input type="radio" name="routing-mode" value="open-weight" checked>
+          <span>Open-weight only</span>
+        </label>
+        <label class="segment-option">
+          <input type="radio" name="routing-mode" value="nexus-auto">
+          <span>Nexus Auto</span>
+        </label>
+      </div>
+
+      <label class="sr-only" for="scenario-select">Incident scenario</label>
+      <select id="scenario-select" class="scenario-select" aria-label="Incident scenario">
+        <option value="">Loading scenarios...</option>
+      </select>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" id="btn-open-key-drawer" class="btn-secondary">Fireworks key</button>
+      <button type="button" id="btn-guided-tour" class="btn-secondary">Guided tour</button>
+      <button type="button" id="btn-race" class="btn-primary" aria-keyshortcuts="Meta+Enter Control+Enter">
+        <span>Race CEGIS patches</span>
+        <kbd class="btn-kbd" aria-hidden="true">⌘↵</kbd>
+      </button>
+    </div>
+  </header>
+
+  <section id="tour-banner" class="tour-banner" aria-live="polite" hidden>
+    <div class="tour-banner-inner">
+      <div class="tour-copy">
+        <span id="tour-step-counter" class="tour-step-counter">Step 1 of 4</span>
+        <strong id="tour-step-title" class="tour-step-title">Reproduce baseline failure</strong>
+        <span id="tour-step-body" class="tour-step-body">Run the baseline node:test suite in the isolated TAP sandbox to confirm the incident failure before racing fixes.</span>
+      </div>
+      <div class="tour-actions">
+        <button type="button" id="btn-tour-action" class="btn-secondary">Run step</button>
+        <button type="button" id="btn-tour-next" class="btn-secondary">Next</button>
+        <button type="button" id="btn-tour-close" class="btn-ghost">Dismiss</button>
+      </div>
+    </div>
+  </section>
+
+  <main class="workbench">
+    <section class="pane pane-left" aria-labelledby="heading-incident">
+      <div class="pane-header">
+        <h2 id="heading-incident" class="pane-title">Incident &amp; sandbox input</h2>
+        <p id="scenario-meta" class="pane-meta">Select a production incident or paste your own ESM module and node:test suite.</p>
+      </div>
+
+      <div class="tablist" role="tablist" aria-label="Incident editor tabs">
+        <button type="button" role="tab" id="tab-left-code" aria-selected="true" aria-controls="panel-left-code" class="tab-btn">Failing module</button>
+        <button type="button" role="tab" id="tab-left-tests" aria-selected="false" aria-controls="panel-left-tests" class="tab-btn">Baseline node:test</button>
+        <button type="button" role="tab" id="tab-left-trace" aria-selected="false" aria-controls="panel-left-trace" class="tab-btn">Stack trace &amp; Nexus route</button>
+      </div>
+
+      <div class="pane-body">
+        <div id="panel-left-code" role="tabpanel" aria-labelledby="tab-left-code" class="tabpanel editor-panel">
+          <label class="sr-only" for="editor-code">Failing module source code</label>
+          <textarea id="editor-code" class="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+        </div>
+
+        <div id="panel-left-tests" role="tabpanel" aria-labelledby="tab-left-tests" class="tabpanel editor-panel" hidden>
+          <label class="sr-only" for="editor-tests">Baseline node:test suite</label>
+          <textarea id="editor-tests" class="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+        </div>
+
+        <div id="panel-left-trace" role="tabpanel" aria-labelledby="tab-left-trace" class="tabpanel trace-panel" hidden>
+          <div class="trace-section">
+            <h3 class="sub-title">Captured stack trace</h3>
+            <pre id="stack-trace-pre" class="code-pre"></pre>
+          </div>
+          <div class="trace-section">
+            <h3 class="sub-title">Nexus AST complexity router</h3>
+            <div id="route-analysis" class="route-analysis"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane-footer">
+        <div class="footer-actions">
+          <button type="button" id="btn-run-baseline" class="btn-secondary">Run baseline</button>
+          <button type="button" id="btn-inject-fault" class="btn-secondary">Inject live fault</button>
+        </div>
+        <div id="baseline-status" class="baseline-status" aria-live="polite">Ready to verify in isolated TAP sandbox</div>
+      </div>
+    </section>
+
+    <div class="right-column">
+      <section class="pane pane-top-right" aria-labelledby="heading-velocity">
+        <div class="pane-header pane-header-split">
+          <div>
+            <h2 id="heading-velocity" class="pane-title">CEGIS velocity &amp; lane matrix</h2>
+            <p id="race-status-line" class="pane-meta">Press Race CEGIS patches to fan out 3 parallel Ultra-fast streams and verify in node:test.</p>
+          </div>
+          <div id="summary-metrics" class="summary-metrics" aria-live="polite"></div>
+        </div>
+
+        <div class="velocity-timeline" aria-label="Token-physics velocity comparison">
+          <div class="velocity-row">
+            <div class="velocity-label-row">
+              <span class="velocity-name">Fireworks Ultra-fast (2-round CEGIS)</span>
+              <span id="fast-telemetry" class="velocity-telemetry tabular">0 tok/s · 0 tok · 0 ms</span>
+            </div>
+            <div class="velocity-track">
+              <div id="fast-bar" class="velocity-fill velocity-fill-fast" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="velocity-row">
+            <div class="velocity-label-row">
+              <span class="velocity-name">Closed frontier baseline (45 tok/s)</span>
+              <span id="legacy-telemetry" class="velocity-telemetry tabular">45 tok/s · 0 tok · 0 ms</span>
+            </div>
+            <div class="velocity-track">
+              <div id="legacy-bar" class="velocity-fill velocity-fill-legacy" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="cegis-round2-banner" class="cegis-round2-banner" aria-live="polite" hidden></div>
+
+        <div class="lane-matrix-wrap">
+          <table class="lane-table" aria-label="CEGIS speculative lanes">
+            <thead>
+              <tr>
+                <th scope="col">Strategy &amp; model</th>
+                <th scope="col">Throughput</th>
+                <th scope="col">Baseline</th>
+                <th scope="col">Adversarial</th>
+                <th scope="col">Delta</th>
+                <th scope="col">Cost</th>
+              </tr>
+            </thead>
+            <tbody id="lane-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="pane pane-bottom-right" aria-labelledby="heading-inspector">
+        <div class="pane-header">
+          <h2 id="heading-inspector" class="pane-title">Verification &amp; gateway inspector</h2>
+        </div>
+
+        <div class="tablist" role="tablist" aria-label="Verification output tabs">
+          <button type="button" role="tab" id="tab-right-diff" aria-selected="true" aria-controls="panel-right-diff" class="tab-btn">Verified unified diff</button>
+          <button type="button" role="tab" id="tab-right-tap" aria-selected="false" aria-controls="panel-right-tap" class="tab-btn">TAP sandbox &amp; CEGIS log</button>
+          <button type="button" role="tab" id="tab-right-v1" aria-selected="false" aria-controls="panel-right-v1" class="tab-btn">OpenAI /v1 gateway</button>
+          <button type="button" role="tab" id="tab-right-nexus" aria-selected="false" aria-controls="panel-right-nexus" class="tab-btn">Fireworks Nexus CLI</button>
+        </div>
+
+        <div class="pane-body inspector-body">
+          <div id="panel-right-diff" role="tabpanel" aria-labelledby="tab-right-diff" class="tabpanel">
+            <div class="inspector-toolbar">
+              <div id="diff-meta" class="inspector-meta">Select a lane above or run a CEGIS race to inspect its verified diff.</div>
+              <div class="inspector-actions">
+                <button type="button" id="btn-copy-diff" class="btn-secondary">Copy diff</button>
+                <button type="button" id="btn-apply-fix" class="btn-secondary" disabled>Apply fix to editor</button>
+              </div>
+            </div>
+            <div id="diff-viewer" class="code-surface diff-viewer"></div>
+          </div>
+
+          <div id="panel-right-tap" role="tabpanel" aria-labelledby="tab-right-tap" class="tabpanel" hidden>
+            <div id="tap-log-viewer" class="tap-log-viewer"></div>
+          </div>
+
+          <div id="panel-right-v1" role="tabpanel" aria-labelledby="tab-right-v1" class="tabpanel" hidden>
+            <div class="inspector-toolbar">
+              <div class="inspector-meta">Drop-in OpenAI-compatible verification proxy returning x-flashpoint-* telemetry headers.</div>
+              <div class="inspector-actions">
+                <button type="button" id="btn-copy-v1-curl" class="btn-secondary">Copy curl</button>
+                <button type="button" id="btn-test-v1" class="btn-secondary">Test /v1 gateway</button>
+              </div>
+            </div>
+            <pre id="v1-curl-pre" class="code-pre"></pre>
+            <div id="v1-response-wrap" class="v1-response-wrap" hidden>
+              <h3 class="sub-title">Response verification headers &amp; payload</h3>
+              <div id="v1-headers-grid" class="v1-headers-grid"></div>
+              <pre id="v1-response-pre" class="code-pre"></pre>
+            </div>
+          </div>
+
+          <div id="panel-right-nexus" role="tabpanel" aria-labelledby="tab-right-nexus" class="tabpanel" hidden>
+            <div class="inspector-toolbar">
+              <div class="segmented-control" role="radiogroup" aria-label="Nexus CLI harness">
+                <label class="segment-option">
+                  <input type="radio" name="nexus-harness" value="claude" checked>
+                  <span>nexus claude</span>
+                </label>
+                <label class="segment-option">
+                  <input type="radio" name="nexus-harness" value="codex">
+                  <span>nexus codex</span>
+                </label>
+                <label class="segment-option">
+                  <input type="radio" name="nexus-harness" value="opencode">
+                  <span>nexus opencode</span>
+                </label>
+              </div>
+              <div class="inspector-actions">
+                <button type="button" id="btn-copy-nexus-cmd" class="btn-secondary">Copy commands</button>
+                <button type="button" id="btn-copy-nexus-cfg" class="btn-secondary">Copy config</button>
+              </div>
+            </div>
+            <div class="nexus-grid">
+              <div class="nexus-block">
+                <h3 class="sub-title">Terminal setup</h3>
+                <pre id="nexus-cmd-pre" class="code-pre"></pre>
+              </div>
+              <div class="nexus-block">
+                <h3 id="nexus-cfg-title" class="sub-title">Generated configuration</h3>
+                <pre id="nexus-cfg-pre" class="code-pre"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="key-drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="key-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <div class="drawer-header">
+      <h2 id="drawer-title" class="pane-title">Fireworks API &amp; execution mode</h2>
+      <button type="button" id="btn-close-key-drawer" class="btn-ghost" aria-label="Close drawer">Close</button>
+    </div>
+
+    <div class="drawer-body">
+      <p class="drawer-note">Keys remain in browser session memory only and are never written to disk or localStorage. Without a key, Flashpoint runs Recorded benchmark replay with real node:test TAP verification.</p>
+
+      <div class="form-field">
+        <label for="input-fw-key" class="field-label">FIREWORKS_API_KEY</label>
+        <input id="input-fw-key" type="password" class="text-input" placeholder="fw_..." autocomplete="off">
+      </div>
+
+      <div class="form-field">
+        <label for="input-anthropic-key" class="field-label">x-anthropic-api-key (optional, Nexus Auto only)</label>
+        <input id="input-anthropic-key" type="password" class="text-input" placeholder="sk-ant-..." autocomplete="off">
+      </div>
+
+      <div class="form-field">
+        <label for="input-openai-key" class="field-label">x-openai-api-key (optional, Nexus Auto only)</label>
+        <input id="input-openai-key" type="password" class="text-input" placeholder="sk-..." autocomplete="off">
+      </div>
+
+      <div class="form-field">
+        <span class="field-label">Execution mode</span>
+        <div class="segmented-control segmented-full" role="radiogroup" aria-label="Execution mode">
+          <label class="segment-option">
+            <input type="radio" name="execution-mode" value="auto" checked>
+            <span>Auto</span>
+          </label>
+          <label class="segment-option">
+            <input type="radio" name="execution-mode" value="live">
+            <span>Live API</span>
+          </label>
+          <label class="segment-option">
+            <input type="radio" name="execution-mode" value="replay">
+            <span>Recorded replay</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="drawer-actions">
+        <button type="button" id="btn-verify-key" class="btn-secondary">Verify key</button>
+        <button type="button" id="btn-clear-keys" class="btn-ghost">Clear keys</button>
+      </div>
+
+      <div id="key-verify-result" class="verify-result" aria-live="polite" hidden></div>
+    </div>
+  </aside>
+
+  <script type="module" src="/js/app.mjs"></script>
+</body>
+</html>
