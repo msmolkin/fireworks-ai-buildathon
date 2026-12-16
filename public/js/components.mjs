@@ -228,7 +228,18 @@ export function renderLaneMatrix(tbodyEl, lanes, selectedLaneKey, winner) {
     .join("");
 }
 
-export function renderUnifiedDiff(diffViewerEl, diffMetaEl, applyBtnEl, patchData) {
+export function renderUnifiedDiff(
+  diffViewerEl,
+  diffMetaEl,
+  applyBtnEl,
+  patchData,
+  downloadBtnEl = null,
+  attestation = null
+) {
+  if (downloadBtnEl) {
+    downloadBtnEl.disabled = !attestation;
+  }
+
   if (!patchData || !patchData.unifiedDiff) {
     diffMetaEl.textContent = "Select a lane above or run a CEGIS race to inspect its verified diff.";
     applyBtnEl.disabled = true;
@@ -239,7 +250,9 @@ export function renderUnifiedDiff(diffViewerEl, diffMetaEl, applyBtnEl, patchDat
   const additions = patchData.diff?.additions ?? 0;
   const deletions = patchData.diff?.deletions ?? 0;
   const statusWord = patchData.passedAll ? "Verified 100% pass" : "Partial / caught";
-  diffMetaEl.textContent = `${patchData.title} (${patchData.modelId}) · ${statusWord} · +${additions} / -${deletions} lines`;
+  const sha = attestation?.digests?.bundleSha256 || attestation?.bundleSha256 || "";
+  const shaPart = sha ? ` · SHA-256 ${sha.slice(0, 8)}` : "";
+  diffMetaEl.textContent = `${patchData.title} (${patchData.modelId}) · ${statusWord} · +${additions} / -${deletions} lines${shaPart}`;
   applyBtnEl.disabled = !patchData.code;
 
   const lines = patchData.unifiedDiff.split("\n");
@@ -318,26 +331,102 @@ export function renderTapLog(containerEl, baselineResult, lanes, cegisRepair) {
   containerEl.innerHTML = sections.join("");
 }
 
-export function buildV1GatewayPayload(scenarioId, code, tests, routingMode) {
+export function buildV1GatewayPayload(
+  scenarioId,
+  code,
+  tests,
+  routingMode,
+  protocol = "openai"
+) {
   const model = routingMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
+  const promptText = `Fix the failing ESM module and verify against node:test:\n\n\`\`\`js\n${code.slice(0, 1200)}\n\`\`\``;
+  const flashpoint = {
+    scenarioId: scenarioId || undefined,
+    buggyCode: code,
+    baselineTests: tests,
+    routingMode
+  };
+
+  if (protocol === "anthropic") {
+    return {
+      model,
+      max_tokens: 1024,
+      stream: false,
+      messages: [
+        {
+          role: "user",
+          content: promptText
+        }
+      ],
+      flashpoint
+    };
+  }
+
   return {
     model,
     stream: false,
     messages: [
       {
         role: "user",
-        content: `Fix the failing ESM module and verify against node:test:\n\n\`\`\`js\n${code.slice(0, 1200)}\n\`\`\``
+        content: promptText
       }
     ],
-    flashpoint: {
-      scenarioId: scenarioId || undefined,
-      buggyCode: code,
-      baselineTests: tests
-    }
+    flashpoint
   };
 }
 
-export function renderGatewayCurl(preEl, origin, scenarioId, code, tests, routingMode) {
+export function renderGatewayCurl(
+  preEl,
+  origin,
+  scenarioId,
+  code,
+  tests,
+  routingMode,
+  protocol = "openai",
+  nexusConfig = null
+) {
+  const activeScenarioId = scenarioId || "webhook-idempotency";
+  const usePresetConfig = activeScenarioId === "webhook-idempotency";
+
+  if (protocol === "anthropic") {
+    if (usePresetConfig && nexusConfig?.anthropicCurl) {
+      preEl.textContent = nexusConfig.anthropicCurl;
+      return;
+    }
+    const model = routingMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
+    const body = JSON.stringify(
+      {
+        model,
+        max_tokens: 1024,
+        messages: [
+          {
+            role: "user",
+            content: "Verify and repair this production module with 2-round CEGIS."
+          }
+        ],
+        flashpoint: {
+          scenarioId: activeScenarioId,
+          routingMode
+        }
+      },
+      null,
+      2
+    );
+    preEl.textContent = [
+      `curl -i -sS -X POST "${origin}/v1/messages" \\`,
+      `  -H "Content-Type: application/json" \\`,
+      `  -H "anthropic-version: 2023-06-01" \\`,
+      `  -H "x-api-key: \${FIREWORKS_API_KEY:-demo-replay}" \\`,
+      `  -d '${body.replace(/'/g, "'\\''")}'`
+    ].join("\n");
+    return;
+  }
+
+  if (usePresetConfig && nexusConfig?.gatewayCurl) {
+    preEl.textContent = nexusConfig.gatewayCurl;
+    return;
+  }
+
   const model = routingMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
   const body = JSON.stringify(
     {
@@ -350,14 +439,20 @@ export function renderGatewayCurl(preEl, origin, scenarioId, code, tests, routin
         }
       ],
       flashpoint: {
-        scenarioId: scenarioId || "webhook-idempotency"
+        scenarioId: activeScenarioId,
+        routingMode
       }
     },
     null,
     2
   );
 
-  preEl.textContent = `curl -i -X POST ${origin}/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d '${body.replace(/'/g, "'\\''")}'`;
+  preEl.textContent = [
+    `curl -i -sS -X POST "${origin}/v1/chat/completions" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -H "Authorization: Bearer \${FIREWORKS_API_KEY:-demo-replay}" \\`,
+    `  -d '${body.replace(/'/g, "'\\''")}'`
+  ].join("\n");
 }
 
 export function renderV1Result(wrapEl, headersGridEl, bodyPreEl, v1Result) {
@@ -383,8 +478,30 @@ export function renderNexusConfig(cmdPreEl, cfgTitleEl, cfgPreEl, nexusConfig, h
     return;
   }
 
-  const install = nexusConfig.installCommand || "npm install -g @fireworks-ai/nexus";
+  const defaultInstall = "curl -fsSL https://nexus.fireworks.ai/install.sh | bash";
+  const rawInstall = nexusConfig.installCommand || "";
+  const install = !rawInstall || rawInstall.includes("@fireworks") ? defaultInstall : rawInstall;
   const login = nexusConfig.loginCommand || "nexus login";
+
+  if (harness === "mcp") {
+    const m = nexusConfig.mcp || {};
+    const mcpCmd = m.command || "claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp";
+    const defaultMcpJson = {
+      mcpServers: {
+        flashpoint: {
+          command: "node",
+          args: ["./bin/flashpoint.mjs", "mcp"]
+        }
+      }
+    };
+    cmdPreEl.textContent = `${install}\n${mcpCmd}`;
+    cfgTitleEl.textContent = `Generated configuration (${m.configPath || ".mcp.json"})`;
+    cfgPreEl.textContent =
+      typeof m.configJson === "string"
+        ? m.configJson
+        : JSON.stringify(m.configJson || defaultMcpJson, null, 2);
+    return;
+  }
 
   if (harness === "codex") {
     const c = nexusConfig.codex || {};
@@ -408,4 +525,142 @@ export function renderNexusConfig(cmdPreEl, cfgTitleEl, cfgPreEl, nexusConfig, h
   cfgTitleEl.textContent = `Generated configuration (${cl.settingsPath || "~/.claude/settings.json"})`;
   cfgPreEl.textContent =
     typeof cl.settingsJson === "string" ? cl.settingsJson : JSON.stringify(cl.settingsJson || {}, null, 2);
+}
+
+export function renderSuiteMatrix(
+  tbodyEl,
+  statusEl,
+  runBtnEl,
+  scenarios,
+  suiteResults,
+  suiteRunning,
+  suiteAggregate,
+  suiteStatus
+) {
+  runBtnEl.disabled = Boolean(suiteRunning);
+  runBtnEl.textContent = suiteRunning ? "Running 5-incident suite..." : "Run 5-incident suite";
+
+  if (suiteStatus) {
+    statusEl.textContent = suiteStatus;
+  } else if (suiteAggregate) {
+    const passed = suiteAggregate.passedScenarios ?? suiteAggregate.passedCount ?? 0;
+    const total = suiteAggregate.totalScenarios ?? suiteAggregate.totalCount ?? 5;
+    const speedup = Number(suiteAggregate.avgSpeedupFactor ?? suiteAggregate.speedupFactor ?? 0).toFixed(1);
+    const saved = Math.round(suiteAggregate.avgCostSavedPct ?? suiteAggregate.costSavedPct ?? 0);
+    const wallMs = Math.round(suiteAggregate.totalWallMs ?? 0);
+    statusEl.textContent = `${passed}/${total} scenarios verified · ${speedup}x avg speedup · ${saved}% cost saved · ${wallMs} ms total`;
+  } else {
+    statusEl.textContent = "Run all 5 production incidents through 2-round CEGIS verification.";
+  }
+
+  const byId = new Map((suiteResults || []).map((r) => [r.scenarioId, r]));
+  const builtInScenarios = (scenarios || []).filter((s) => s.id && s.id !== "custom");
+  const rows =
+    builtInScenarios.length > 0
+      ? builtInScenarios
+      : (suiteResults || []).map((r) => ({ id: r.scenarioId, title: r.title, domain: r.domain }));
+
+  if (rows.length === 0) {
+    tbodyEl.innerHTML = '<tr><td colspan="6" class="status-muted">Loading benchmark incidents...</td></tr>';
+    return;
+  }
+
+  tbodyEl.innerHTML = rows
+    .map((sc) => {
+      const res = byId.get(sc.id);
+      const isRunning = res?.status === "running";
+      const isDone = res && res.status !== "running";
+
+      const subtitle = isDone ? res.winnerModelId || sc.domain || "" : sc.domain || sc.id;
+
+      let roundsHtml = '<span class="status-muted">-</span>';
+      let peakHtml = '<span class="status-muted">-</span>';
+      let wallHtml = '<span class="status-muted">-</span>';
+      let tapHtml = '<span class="status-muted">Pending</span>';
+      let shaHtml = '<span class="status-muted">-</span>';
+
+      if (isRunning) {
+        roundsHtml = '<span class="status-muted">...</span>';
+        peakHtml = '<span class="status-muted">Streaming</span>';
+        wallHtml = '<span class="status-muted">...</span>';
+        tapHtml = '<span class="status-muted">Running</span>';
+      } else if (isDone) {
+        const rounds = Number(res.cegisRoundsUsed ?? 1);
+        const caught = Number(res.counterexamplesCaught ?? 0);
+        roundsHtml = caught > 0 ? `${rounds}R (${caught} caught)` : `${rounds}R`;
+        peakHtml = `${Math.round(Number(res.peakTokPerSec || 0)).toLocaleString()} tok/s`;
+        const wallMs = Math.round(Number(res.wallMs || 0));
+        const speedup = res.speedupFactor ? ` (${Number(res.speedupFactor).toFixed(1)}x)` : "";
+        wallHtml = `${wallMs} ms${speedup}`;
+        const passed = Number(res.testsPassed ?? 0);
+        const total = Number(res.testsRun ?? 0);
+        tapHtml = `<span class="${res.passedAll ? "status-pass" : "status-fail"}">${passed}/${total} ${res.passedAll ? "pass" : "fail"}</span>`;
+        shaHtml = res.attestationSha256 ? escapeHtml(String(res.attestationSha256).slice(0, 8)) : "-";
+      }
+
+      return `<tr>
+        <td>
+          <div class="lane-strategy">${escapeHtml(sc.title || sc.id)}</div>
+          <div class="lane-model">${escapeHtml(subtitle)}</div>
+        </td>
+        <td class="cell-mono">${roundsHtml}</td>
+        <td class="cell-mono">${peakHtml}</td>
+        <td class="cell-mono">${wallHtml}</td>
+        <td class="cell-mono">${tapHtml}</td>
+        <td class="cell-mono">${shaHtml}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+export function renderRoiSimulator(els, repairsPerDay, suiteAggregate, suiteResults, summaryMetrics) {
+  const count = Math.max(25, Math.min(2500, Number(repairsPerDay) || 250));
+  const completed = (suiteResults || []).filter((r) => r && r.status !== "running" && r.wallMs);
+
+  let speedupFactor = 15.3;
+  let costSavedPct = 92;
+  let avgWallMs = 1025;
+  let avgLegacyWallMs = 15683;
+  let avgFrontierCostUsd = 0.036;
+  let avgTotalCostUsd = 0.00288;
+  let basisSource = "15.3x speedup and 92% cost reduction vs 45 tok/s closed frontier baseline";
+
+  if (completed.length > 0) {
+    const n = completed.length;
+    const sumWall = completed.reduce((acc, r) => acc + Number(r.wallMs || 0), 0);
+    const sumLegacyWall = completed.reduce((acc, r) => acc + Number(r.legacyWallMs || 0), 0);
+    const sumFrontierCost = completed.reduce((acc, r) => acc + Number(r.frontierCostUsd || 0), 0);
+    const sumTotalCost = completed.reduce((acc, r) => acc + Number(r.totalCostUsd || 0), 0);
+    const sumSpeedup = completed.reduce((acc, r) => acc + Number(r.speedupFactor || 0), 0);
+    const sumCostSaved = completed.reduce((acc, r) => acc + Number(r.costSavedPct || 0), 0);
+
+    avgWallMs = sumWall / n || avgWallMs;
+    avgLegacyWallMs = sumLegacyWall / n || Math.round(avgWallMs * speedupFactor);
+    avgFrontierCostUsd = sumFrontierCost / n || avgFrontierCostUsd;
+    avgTotalCostUsd = sumTotalCost / n || avgTotalCostUsd;
+    speedupFactor = Number(suiteAggregate?.avgSpeedupFactor || sumSpeedup / n || speedupFactor);
+    costSavedPct = Number(suiteAggregate?.avgCostSavedPct || sumCostSaved / n || costSavedPct);
+    basisSource = `measured ${n}-incident suite (${speedupFactor.toFixed(1)}x speedup, ${Math.round(costSavedPct)}% cost saved vs 45 tok/s)`;
+  } else if (summaryMetrics && summaryMetrics.wallMs) {
+    speedupFactor = Number(summaryMetrics.speedupFactor || speedupFactor);
+    costSavedPct = Number(summaryMetrics.costSavedPct || costSavedPct);
+    avgWallMs = Number(summaryMetrics.wallMs || avgWallMs);
+    avgLegacyWallMs = Number(summaryMetrics.legacyWallMs || Math.round(avgWallMs * speedupFactor));
+    avgFrontierCostUsd = Number(summaryMetrics.frontierCostUsd || avgFrontierCostUsd);
+    avgTotalCostUsd = Number(summaryMetrics.totalCostUsd || avgTotalCostUsd);
+    basisSource = `measured race (${speedupFactor.toFixed(1)}x speedup, ${Math.round(costSavedPct)}% cost saved vs 45 tok/s)`;
+  }
+
+  const monthlyRepairs = count * 30;
+  const savedPerRepairUsd = Math.max(0.0005, avgFrontierCostUsd - avgTotalCostUsd);
+  const monthlySpendSaved = monthlyRepairs * savedPerRepairUsd;
+  const annualSpendSaved = monthlySpendSaved * 12;
+  const msSavedPerRepair = Math.max(1000, avgLegacyWallMs - avgWallMs);
+  const hoursSavedPerMonth = (monthlyRepairs * msSavedPerRepair) / 3600000;
+
+  els.repairsValueEl.textContent = `${count.toLocaleString()} / day`;
+  els.monthlySpendEl.textContent = `$${Math.round(monthlySpendSaved).toLocaleString()}`;
+  els.annualSpendEl.textContent = `$${Math.round(annualSpendSaved).toLocaleString()}`;
+  els.hoursSavedEl.textContent = `${hoursSavedPerMonth.toFixed(1)} hrs`;
+  els.basisLineEl.textContent = `Calculated from ${basisSource}.`;
 }
