@@ -81,17 +81,35 @@ export const TOUR_STEPS = [
   }
 ];
 
-export function createDefaultLanes(routingMode = "open-weight") {
+const LORA_ID_REGEX = /^accounts\/[a-zA-Z0-9_-]+\/models\/[a-zA-Z0-9._-]+$/;
+
+export function isValidFireworksLoraId(id) {
+  return LORA_ID_REGEX.test(String(id || "").trim());
+}
+
+export function createDefaultLanes(
+  routingMode = "open-weight",
+  servingTier = "ultrafast",
+  loraModel = ""
+) {
+  const isSpot = servingTier === "spot";
+  const cleanLora = isValidFireworksLoraId(loraModel) ? String(loraModel).trim() : "";
+  const surgicalModel =
+    cleanLora || (isSpot ? "deepseek-v4p1-flash-1017-us-spot" : "deepseek-v4p1-flash-1017-ultrafast");
   const hardenedModel =
     routingMode === "nexus-auto"
       ? "auto"
-      : "kimi-k3p1-pro-ultrafast";
+      : isSpot
+        ? "kimi-k3p1-pro-us-spot"
+        : "kimi-k3p1-pro-ultrafast";
+  const adversarialModel = isSpot ? "glm-5p3-us-spot" : "glm-fast-latest";
 
   return {
     surgical: {
       strategy: "surgical",
       label: "Surgical minimal fix",
-      modelId: "deepseek-v4p1-flash-1017-ultrafast",
+      modelId: surgicalModel,
+      isLora: Boolean(cleanLora),
       status: "idle",
       tokensGenerated: 0,
       tokPerSec: 0,
@@ -139,7 +157,7 @@ export function createDefaultLanes(routingMode = "open-weight") {
     adversarial: {
       strategy: "adversarial",
       label: "Adversarial breaker",
-      modelId: "glm-fast-latest",
+      modelId: adversarialModel,
       status: "idle",
       tokensGenerated: 0,
       tokPerSec: 0,
@@ -169,12 +187,17 @@ const LOCAL_MODEL_PRICING = {
   "deepseek-v4p1-flash-1017-ultrafast": { inputPer1M: 0.25, outputPer1M: 0.65 },
   "kimi-k3p1-pro-ultrafast": { inputPer1M: 0.45, outputPer1M: 1.25 },
   "glm-fast-latest": { inputPer1M: 0.30, outputPer1M: 0.90 },
+  "deepseek-v4p1-flash-1017-us-spot": { inputPer1M: 0.10, outputPer1M: 0.28 },
+  "kimi-k3p1-pro-us-spot": { inputPer1M: 0.18, outputPer1M: 0.52 },
+  "glm-5p3-us-spot": { inputPer1M: 0.12, outputPer1M: 0.36 },
   auto: { inputPer1M: 0.85, outputPer1M: 2.40 },
   "frontier-45tps": { inputPer1M: 3.00, outputPer1M: 15.00 }
 };
 
 function estimateLocalCostUsd(modelId, promptTokens = 0, completionTokens = 0) {
-  const spec = LOCAL_MODEL_PRICING[modelId] || LOCAL_MODEL_PRICING["deepseek-v4p1-flash-1017-ultrafast"];
+  const spec = isValidFireworksLoraId(modelId)
+    ? { inputPer1M: 0.25, outputPer1M: 0.65 }
+    : LOCAL_MODEL_PRICING[modelId] || LOCAL_MODEL_PRICING["deepseek-v4p1-flash-1017-ultrafast"];
   const inputCost = (Math.max(0, promptTokens) / 1_000_000) * spec.inputPer1M;
   const outputCost = (Math.max(0, completionTokens) / 1_000_000) * spec.outputPer1M;
   return Number((inputCost + outputCost).toFixed(6));
@@ -189,8 +212,17 @@ const LOCAL_SIGNAL_RULES = [
   { id: "error-rollback-paths", pattern: /\b(try|catch|finally|throw|reject|Error)\b/ }
 ];
 
-export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = "", routingMode = "open-weight") {
+export function estimateLocalRoutePreview(
+  code = "",
+  tests = "",
+  stackTrace = "",
+  routingMode = "open-weight",
+  servingTier = "ultrafast",
+  loraModel = ""
+) {
   const normalizedMode = routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+  const normalizedTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const cleanLora = isValidFireworksLoraId(loraModel) ? String(loraModel).trim() : "";
   const src = String(code || "");
   const testSrc = String(tests || "");
   const trace = String(stackTrace || "");
@@ -233,21 +265,42 @@ export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = ""
       : 'Kept 100% open-weight by model "auto" (score < 70 threshold, $0 frontier spend)';
   }
 
+  const hasSecuritySignal =
+    signals.includes("sql-query-construction") ||
+    /\b(eval|innerHTML|dangerouslySetInnerHTML|execSync|SELECT\s+|WHERE\s+|sanitize|escape)\b/i.test(src);
+
+  let securityAdvisory = null;
+  if (cleanLora) {
+    securityAdvisory = hasSecuritySignal
+      ? `CWE / security signal detected. Serverless LoRA (${cleanLora}) active on Lane A at base per-token pricing ($0 idle GPU), pluggable with Forge-cyber-1 Cyber Access adapters.`
+      : `Serverless LoRA (${cleanLora}) active on Lane A at base per-token pricing ($0 idle GPU).`;
+  } else if (hasSecuritySignal) {
+    securityAdvisory =
+      "CWE / SQL safety signal detected. Lane A uses DeepSeek-V4.1-Flash open base; plug in a Serverless LoRA or Forge-cyber-1 adapter (requires Fireworks Cyber Access Program sandbox approval).";
+  }
+
+  const isSpot = normalizedTier === "spot";
+  const surgicalModel =
+    cleanLora || (isSpot ? "deepseek-v4p1-flash-1017-us-spot" : "deepseek-v4p1-flash-1017-ultrafast");
+  const hardenedBaseModel = isSpot ? "kimi-k3p1-pro-us-spot" : "kimi-k3p1-pro-ultrafast";
+  const adversarialModel = isSpot ? "glm-5p3-us-spot" : "glm-fast-latest";
+  const cegisModel = isSpot ? "deepseek-v4p1-flash-1017-us-spot" : "deepseek-v4p1-flash-1017-ultrafast";
+
   const promptTokens = estimatedPromptTokens || 320;
   const openWeightCost = Number(
     (
-      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 420) +
-      estimateLocalCostUsd("kimi-k3p1-pro-ultrafast", promptTokens, 480) +
-      estimateLocalCostUsd("glm-fast-latest", promptTokens, 450) +
-      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 500)
+      estimateLocalCostUsd(surgicalModel, promptTokens, 420) +
+      estimateLocalCostUsd(hardenedBaseModel, promptTokens, 480) +
+      estimateLocalCostUsd(adversarialModel, promptTokens, 450) +
+      estimateLocalCostUsd(cegisModel, promptTokens, 500)
     ).toFixed(6)
   );
   const escalatedCost = Number(
     (
-      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 420) +
+      estimateLocalCostUsd(surgicalModel, promptTokens, 420) +
       estimateLocalCostUsd("auto", promptTokens, 480) +
-      estimateLocalCostUsd("glm-fast-latest", promptTokens, 450) +
-      estimateLocalCostUsd("deepseek-v4p1-flash-1017-ultrafast", promptTokens, 500)
+      estimateLocalCostUsd(adversarialModel, promptTokens, 450) +
+      estimateLocalCostUsd(cegisModel, promptTokens, 500)
     ).toFixed(6)
   );
   const estimatedTrackCostUsd = escalatedToFrontier ? escalatedCost : openWeightCost;
@@ -259,6 +312,8 @@ export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = ""
 
   return {
     routingMode: normalizedMode,
+    servingTier: normalizedTier,
+    loraModel: cleanLora,
     complexity: {
       score,
       lineCount,
@@ -272,12 +327,16 @@ export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = ""
       escalatedToFrontier,
       openWeightTokenSharePct,
       autoResolutionLabel,
+      servingTier: normalizedTier,
+      loraAdapter: cleanLora || null,
+      securitySignalDetected: hasSecuritySignal,
+      securityAdvisory,
       estimatedTrackCostUsd,
       estimatedOpenWeightCostUsd: openWeightCost,
       estimatedFrontierCostUsd,
       estimatedSavingsPct
     },
-    lanes: createDefaultLanes(normalizedMode)
+    lanes: createDefaultLanes(normalizedMode, normalizedTier, cleanLora)
   };
 }
 
@@ -297,6 +356,7 @@ export function createInitialVelocity() {
 
 export function createStore() {
   const initialRoutingMode = "open-weight";
+  const initialServingTier = "ultrafast";
   let state = {
     health: {
       ok: true,
@@ -306,6 +366,8 @@ export function createStore() {
     scenarios: [],
     selectedScenarioId: "",
     routingMode: initialRoutingMode,
+    servingTier: initialServingTier,
+    loraModel: "",
     executionMode: "auto",
     credentials: {
       apiKey: "",
@@ -325,8 +387,8 @@ export function createStore() {
     racing: false,
     racePhase: "idle",
     raceError: "",
-    routeInfo: estimateLocalRoutePreview("", "", "", initialRoutingMode),
-    lanes: createDefaultLanes(initialRoutingMode),
+    routeInfo: estimateLocalRoutePreview("", "", "", initialRoutingMode, initialServingTier, ""),
+    lanes: createDefaultLanes(initialRoutingMode, initialServingTier, ""),
     cegisRepair: null,
     winner: null,
     attestation: null,

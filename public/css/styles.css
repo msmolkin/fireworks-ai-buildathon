@@ -140,6 +140,10 @@ body {
   padding: 2px;
 }
 
+.segmented-compact .segment-option span {
+  padding: 5px 10px;
+}
+
 .segmented-full {
   display: flex;
   width: 100%;
@@ -729,9 +733,18 @@ button:disabled {
   border-top: 1px solid var(--border-hairline);
 }
 
+.nexus-route-advisory {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  margin-top: 4px;
+  padding: 4px 0 0 8px;
+  border-left: 2px solid var(--accent);
+}
+
 .nexus-route-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   flex-shrink: 0;
 }

@@ -36,14 +36,15 @@
 
 **Visual**:
 1. Switch the scenario selector to **`Custom module & test`** (pre-populated `calculateTierDiscount` boundary bug) and click **Race CEGIS patches** (or **Inject Fault**), showing the offline AST synthesizer (`src/sandbox/synthesizer.mjs`) turn `2/3 failing` into `3/3 green` and clicking **Download receipt** (`flashpoint-attestation-*.json`).
-2. In Terminal 2, run CI verification with a SHA-256 receipt and test either gateway endpoint:
+2. In Terminal 2, run CI verification with a SHA-256 receipt (including `--tier spot` for 50%-off Spot CI) and test either gateway endpoint:
    ```bash
-   ./bin/flashpoint.mjs ci webhook-idempotency --attest /tmp/receipt.json
+   ./bin/flashpoint.mjs ci webhook-idempotency --tier spot --attest /tmp/receipt.json
    ```
-3. Toggle the Workbench **`/v1` Gateway** tab between **`OpenAI /v1/chat/completions`** and **`Anthropic /v1/messages`**, click **Test `/v1` gateway**, and highlight `x-flashpoint-attestation-sha256` alongside `x-flashpoint-winner-model` and `x-flashpoint-cegis-rounds`.
+3. Toggle the Workbench **`Spot CI (50% off)`** switch in `#nexus-route-strip`, open the **`Fireworks key`** drawer to show `#input-lora-model` (`accounts/my-org/models/cwe-repair-lora`, `$0` idle GPU), or switch to **`sql-null-filter`** to show the CWE / Forge-cyber-1 Cyber Access advisory (noting Cyber Access Program sandbox approval).
+4. Toggle the Workbench **`/v1` Gateway** tab between **`OpenAI /v1/chat/completions`** (`flashpoint/cegis-ultrafast` or `flashpoint/cegis-spot`) and **`Anthropic /v1/messages`**, click **Test `/v1` gateway**, and highlight `x-flashpoint-attestation-sha256` alongside `x-flashpoint-winner-model`, `x-flashpoint-serving-tier`, and `x-flashpoint-cegis-rounds`.
 
 **Narration**:
-> "You can drop in custom modules repaired by our offline AST synthesizer, export cryptographic SHA-256 attestation receipts with `flashpoint ci --attest`, or point either OpenAI or Anthropic coding-agent SDKs at `/v1/chat/completions` and `/v1/messages` with proof headers attached."
+> "You can drop in custom modules repaired by our offline AST synthesizer, run 50%-off Spot CI gates with automatic Ultra-fast preemption fallback and SHA-256 receipts (`flashpoint ci --tier spot --attest`), plug in a no-GPU Serverless LoRA or Cyber Access adapter on DeepSeek-V4.1-Flash, or point OpenAI and Anthropic SDKs at `/v1/chat/completions` and `/v1/messages`."
 
 ---
 
