@@ -87,12 +87,36 @@ export function generateNexusConfigs({
     `  }'`
   ].join("\n");
 
+  const anthropicCurl = [
+    `curl -i -sS -X POST "${cleanOrigin}/v1/messages" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -H "anthropic-version: 2023-06-01" \\`,
+    `  -H "x-api-key: \${FIREWORKS_API_KEY:-demo-replay}" \\`,
+    `  -d '{`,
+    `    "model": "${gatewayModel}",`,
+    `    "max_tokens": 1024,`,
+    `    "messages": [`,
+    `      { "role": "user", "content": "Verify and patch the webhook-idempotency incident via 2-round CEGIS." }`,
+    `    ],`,
+    `    "flashpoint": { "scenarioId": "webhook-idempotency", "routingMode": "${normalizedMode}" }`,
+    `  }'`
+  ].join("\n");
+
+  const mcpConfig = {
+    mcpServers: {
+      flashpoint: {
+        command: "node",
+        args: ["./bin/flashpoint.mjs", "mcp"]
+      }
+    }
+  };
+
   return {
     routingMode: normalizedMode,
     preferredModel: modelSpec.id,
     apiModel,
     gatewayModel,
-    installCommand: "npm install -g @fireworksai/nexus",
+    installCommand: "curl -fsSL https://nexus.fireworks.ai/install.sh | bash",
     loginCommand: "nexus login",
     claudeCode: {
       command: `nexus claude --model ${apiModel}`,
@@ -109,6 +133,12 @@ export function generateNexusConfigs({
       configPath: "~/.config/opencode/opencode.json",
       configJson: JSON.stringify(openCodeConfig, null, 2)
     },
-    gatewayCurl
+    mcp: {
+      command: "claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp",
+      configPath: ".mcp.json",
+      configJson: JSON.stringify(mcpConfig, null, 2)
+    },
+    gatewayCurl,
+    anthropicCurl
   };
 }
