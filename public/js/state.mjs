@@ -138,6 +138,20 @@ export function estimateLocalRoutePreview(code = "", tests = "", stackTrace = ""
   };
 }
 
+export function createInitialVelocity() {
+  return {
+    fastTokens: 0,
+    fastTokPerSec: 0,
+    fastElapsedMs: 0,
+    fastPct: 0,
+    legacyTokens: 0,
+    legacyTokPerSec: 45,
+    legacyElapsedMs: 0,
+    legacyPct: 0,
+    done: false
+  };
+}
+
 export function createStore() {
   const initialRoutingMode = "open-weight";
   let state = {

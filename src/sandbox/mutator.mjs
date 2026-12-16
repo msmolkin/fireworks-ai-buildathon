@@ -72,6 +72,18 @@ const MUTATION_RULES = [
     apply: (line) => line.replace(/\+=\s*1\b/, "+= 2")
   },
   {
+    name: "bypass-inflight-dedup",
+    description: "Disabled inflight.has() concurrency deduplication guard",
+    match: (line) => /\bif\s*\(\s*inflight\.has\s*\(/.test(line),
+    apply: (line) => line.replace(/\bif\s*\(\s*inflight\.has\s*\(/, "if (false && inflight.has(")
+  },
+  {
+    name: "flip-dedup-flag",
+    description: "Inverted deduplicated: false flag to true on fresh settlement",
+    match: (line) => /\bdeduplicated:\s*false\b/.test(line),
+    apply: (line) => line.replace(/\bdeduplicated:\s*false\b/, "deduplicated: true")
+  },
+  {
     name: "off-by-one-plus",
     description: "Introduced off-by-one arithmetic fault (+ 1 to + 2)",
     match: (line) => /\+\s*1\b/.test(line),

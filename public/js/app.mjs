@@ -1,6 +1,7 @@
 import {
   TOUR_STEPS,
   createDefaultLanes,
+  createInitialVelocity,
   createStore,
   estimateLocalRoutePreview,
   getEffectiveExecutionMode,
