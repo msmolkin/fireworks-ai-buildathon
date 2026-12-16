@@ -1,5 +1,7 @@
 # Agent Instructions (`AGENTS.md`)
 
+> **Start here:** read [`docs/HANDOFF.md`](docs/HANDOFF.md) before doing anything. It lists the locked decisions, the Fireworks eligibility gaps (Nexus-verified work, public GitHub, 403 to `auto` fallback, demo-video rules), what to fetch from the user's email or Grok Bot, and the billing guardrails.
+
 ## 1. Git Author & Committer Identity
 
 - **Set identity before committing**: Use `SmolkAI <ai@smolkapps.com>` (other approved emails: `ai@michaelcli.com`, `swarm@smolkapps.com`, `swarm@michaelcli.com`) instead of `Flashpoint Swarm <swarm@flashpoint.dev>`. Verify `git config user.name` and `git config user.email` before committing.
