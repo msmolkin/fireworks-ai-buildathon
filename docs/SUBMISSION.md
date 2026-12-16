@@ -2,7 +2,8 @@
 
 ## 1. Project Overview & Intended User
 
-**Project Name**: Flashpoint  
+**Project Name**: Flashpoint (by SmolkAI)  
+**Builder**: SmolkAI (`ai@smolkapps.com`)  
 **One-Line Pitch**: Sub-2-second 2-round Counterexample-Guided Inductive Synthesis (CEGIS) incident patch racer, isolated Node TAP sandbox verifier, native MCP server, and dual-protocol OpenAI/Anthropic `/v1` Fireworks Nexus verification gateway.
 
 **Problem Statement**:  

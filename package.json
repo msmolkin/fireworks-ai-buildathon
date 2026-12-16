@@ -15,5 +15,6 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "author": "SmolkAI <ai@smolkapps.com>",
   "license": "MIT"
 }
