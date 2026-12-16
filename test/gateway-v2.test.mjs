@@ -261,3 +261,48 @@ test("POST /api/benchmark streams 5-scenario SSE fleet sweep with aggregate summ
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("POST /api/race repairs custom boundary bug offline via synthesizeOfflineCandidates and emits attestation", async () => {
+  const { server, baseUrl } = await startTestServer();
+  try {
+    const buggyCode = [
+      "export function calculateTierDiscount(subtotal) {",
+      "  if (subtotal > 100) return Math.round(subtotal * 0.15);",
+      "  return 0;",
+      "}"
+    ].join("\n");
+    const baselineTests = [
+      'import test from "node:test";',
+      'import assert from "node:assert/strict";',
+      'import { calculateTierDiscount } from "./target.mjs";',
+      'test("exact $100 threshold gets 15% discount", () => {',
+      "  assert.equal(calculateTierDiscount(100), 15);",
+      "});",
+      'test("below $100 gets 0", () => {',
+      "  assert.equal(calculateTierDiscount(80), 0);",
+      "});"
+    ].join("\n");
+
+    const res = await fetch(`${baseUrl}/api/race`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        buggyCode,
+        baselineTests,
+        routingMode: "open-weight",
+        executionMode: "replay"
+      })
+    });
+    assert.equal(res.status, 200);
+    const events = parseSseText(await res.text());
+    const complete = events.find((e) => e.event === "complete")?.data;
+    assert.ok(complete);
+    assert.equal(complete.winner.passedAll, true);
+    assert.match(complete.winner.patchedCode, /subtotal >= 100/);
+    assert.match(complete.winner.diff.unifiedDiff, /\+  if \(subtotal >= 100\)/);
+    assert.equal(complete.attestation.verified, true);
+    assert.match(complete.attestation.digests.bundleSha256, /^[0-9a-f]{64}$/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

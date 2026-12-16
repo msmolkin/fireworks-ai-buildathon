@@ -137,11 +137,12 @@ export async function runSpeculativeRace({
     try {
       const synthMod = await import("../sandbox/synthesizer.mjs");
       if (typeof synthMod?.synthesizeOfflineCandidates === "function") {
-        synthesizedCandidates = await synthMod.synthesizeOfflineCandidates({
+        const synthResult = await synthMod.synthesizeOfflineCandidates({
           buggyCode: effectiveBuggyCode,
           baselineTests: effectiveBaselineTests,
           verifier
         });
+        synthesizedCandidates = synthResult?.candidates || synthResult || null;
       }
     } catch {
       synthesizedCandidates = null;
