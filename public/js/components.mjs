@@ -130,6 +130,21 @@ export function renderVelocityTimeline(els, velocity) {
   els.legacyTelemetry.textContent = `45 tok/s · ${Math.round(velocity.legacyTokens || 0).toLocaleString()} tok · ${Math.round(velocity.legacyElapsedMs || 0)} ms`;
 }
 
+function formatScoreValue(val, fallback) {
+  if (val == null) return fallback;
+  if (typeof val === "string" || typeof val === "number") return String(val);
+  if (typeof val === "object") {
+    if ("passedCount" in val && "totalCount" in val) {
+      return `${val.passedCount}/${val.totalCount}`;
+    }
+    if ("passed" in val && "total" in val) {
+      return `${val.passed}/${val.total}`;
+    }
+    return JSON.stringify(val);
+  }
+  return String(val);
+}
+
 export function renderCegisRound2Banner(el, cegisRepair, selectedLaneKey) {
   if (!cegisRepair) {
     el.hidden = true;
@@ -141,8 +156,11 @@ export function renderCegisRound2Banner(el, cegisRepair, selectedLaneKey) {
   el.dataset.state = cegisRepair.passedAll ? "pass" : "fail";
   const selectedText = selectedLaneKey === "cegis_repair" ? " (inspecting below)" : " (click to inspect diff)";
   const counterexample = cegisRepair.counterexampleCaught || "Round 1 adversarial check failed";
-  const beforeScore = cegisRepair.beforeScore || "passed baseline, caught by adversarial";
-  const afterScore = cegisRepair.afterScore || `${cegisRepair.totalTestsPassed ?? 0}/${cegisRepair.totalTestsRun ?? 0} green`;
+  const beforeScore = formatScoreValue(cegisRepair.beforeScore, "passed baseline, caught by adversarial");
+  const afterScore = formatScoreValue(
+    cegisRepair.afterScore,
+    `${cegisRepair.totalTestsPassed ?? 0}/${cegisRepair.totalTestsRun ?? 0} green`
+  );
 
   el.innerHTML = `<button type="button" class="btn-ghost" data-select-lane="cegis_repair" style="padding: 0; height: auto; text-align: left; white-space: normal; color: inherit;">
     <span class="cegis-round2-title">Round 2 CEGIS Micro-Repair (${escapeHtml(cegisRepair.tokPerSec ? `${Math.round(cegisRepair.tokPerSec)} tok/s` : "1,240 tok/s")}):</span>
@@ -270,8 +288,13 @@ export function renderTapLog(containerEl, baselineResult, lanes, cegisRepair) {
   }
 
   if (cegisRepair) {
+    const beforeStr = formatScoreValue(cegisRepair.beforeScore, "Round 1 caught");
+    const afterStr = formatScoreValue(
+      cegisRepair.afterScore,
+      `${cegisRepair.totalTestsPassed ?? 0}/${cegisRepair.totalTestsRun ?? 0} green`
+    );
     sections.push(`<div class="tap-section">
-      <h3 class="sub-title">Round 2 CEGIS Micro-Repair (${escapeHtml(cegisRepair.beforeScore || "")} -> ${escapeHtml(cegisRepair.afterScore || "")})</h3>
+      <h3 class="sub-title">Round 2 CEGIS Micro-Repair (${escapeHtml(beforeStr)} -> ${escapeHtml(afterStr)})</h3>
       <p class="pane-meta">Counterexample fed to Ultra-fast: ${escapeHtml(cegisRepair.counterexampleCaught || "Captured adversarial TAP failure")}</p>
       ${renderTapCaseList(cegisRepair.baselineResult?.cases)}
       ${renderTapCaseList(cegisRepair.adversarialResult?.cases)}
