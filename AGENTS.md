@@ -1,9 +1,9 @@
 # Agent Instructions (`AGENTS.md`)
 
-## 1. Git Author & Committer Identity (Optional)
+## 1. Git Author & Committer Identity
 
-- **Optional**: All commits currently in this repository use the placeholder identity `Flashpoint Swarm <swarm@flashpoint.dev>`. Modifying the git author and committer names/emails is **optional and not required**.
-- If you do choose to rewrite history before mirroring to a public GitHub repository or submitting to the Fireworks Ultrafast Buildathon, replace `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` (for example, using `git filter-repo --mailmap` or `git filter-branch --env-filter`), and update local `git config user.name` and `git config user.email` for subsequent commits.
+- **Set identity before committing**: Use `SmolkAI <ai@smolkapps.com>` (other approved emails: `ai@michaelcli.com`, `swarm@smolkapps.com`, `swarm@michaelcli.com`) instead of `Flashpoint Swarm <swarm@flashpoint.dev>`. Verify `git config user.name` and `git config user.email` before committing.
+- **Rewriting past history is optional**: Earlier commits in this repository used the placeholder `Flashpoint Swarm <swarm@flashpoint.dev>`. Rewriting those historical commits (e.g., via `git filter-repo --mailmap` or `git filter-branch --env-filter`) is **optional and not required**.
 - **Avoid `flashpoint.dev`**: Do not use `flashpoint.dev` as a project domain or email domain in new commits or documentation (it is not owned by this project).
 - Also verify `git grep -i "smk_git"` returns zero matches so no temporary remote tokens are ever committed.
 
