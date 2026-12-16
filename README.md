@@ -53,6 +53,19 @@ flowchart LR
    - Computes an AST/lexical complexity score (`0..100`) across async concurrency, lock/cleanup patterns, and branching.
    - Routes `hardened` architectural verification through Fireworks Nexus (`model: "auto"`) while keeping fast `surgical`, `adversarial`, and `cegis_repair` lanes on open-weight Ultra-fast routers.
 
+### December 2026 Fireworks AI Integrations (Spot CI, Serverless LoRA & Cyber Access)
+
+1. **Expanded Spot Tier (`50% off` Background CI)**:
+   - Toggle **Spot CI (50% off)** in the Workbench route strip, pass `--tier spot` to `flashpoint race` / `fix` / `ci`, or call the `/v1` gateway with `"model": "flashpoint/cegis-spot"`.
+   - Routes across Fireworks December 2026 Spot routers: `accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot`, `accounts/fireworks/routers/kimi-k3p1-pro-us-spot`, and `accounts/fireworks/routers/glm-5p3-us-spot`.
+   - **Automatic Preemption Fallback**: If a live Spot request receives HTTP `429` or `503` preemption/capacity errors, Flashpoint automatically retries once on the paired Ultra-fast router (`SPOT_PREEMPTION_FALLBACK_MAP`) and flags `preemptionFallback: true`.
+2. **No-GPU Serverless LoRA (`$0` Idle GPU)**:
+   - Supply a fine-tuned adapter via `--lora accounts/{acct}/models/{adapter}`, `FIREWORKS_LORA_ADAPTER`, or `#input-lora-model` in the Workbench **Fireworks key** drawer.
+   - Pins Lane A (`surgical`) to your Serverless LoRA adapter at base per-token pricing (`$0` idle GPU overhead).
+3. **Forge-cyber-1 (Cyber Access Program) Honest Pluggability**:
+   - Flashpoint detects CWE / SQL safety signals (e.g. `sql-null-filter` and unsafe `eval`, `innerHTML`, `dangerouslySetInnerHTML`, `execSync`, or raw SQL patterns) and displays an advisory in the Workbench route strip and CLI.
+   - Because Lane A runs on the **DeepSeek-V4.1-Flash** open base shared by **Forge-cyber-1**, teams enrolled in Fireworks' Cyber Access Program can plug in a Cyber Access / Serverless LoRA adapter directly via `#input-lora-model` or `--lora` (explicitly noting that Forge-cyber-1 itself requires Fireworks Cyber Access Program sandbox approval).
+
 ---
 
 ## 10-Second Quickstart
@@ -106,6 +119,8 @@ Run `npm run bench -- --write-doc` to generate a fresh, measured [docs/BENCHMARK
 ./bin/flashpoint.mjs mutate ./target.mjs --write
 ./bin/flashpoint.mjs fix ./target.mjs ./target.test.mjs --mode open-weight --write
 ./bin/flashpoint.mjs ci webhook-idempotency --attest receipt.json
+./bin/flashpoint.mjs ci webhook-idempotency --tier spot --attest receipt.json
+./bin/flashpoint.mjs ci sql-null-filter --lora accounts/my-org/models/cwe-repair-lora --attest receipt.json
 ./bin/flashpoint.mjs ci ./target.mjs ./target.test.mjs --attest receipt.json --json
 ./bin/flashpoint.mjs mcp
 ./bin/flashpoint.mjs nexus-config --harness all --mode nexus-auto
@@ -135,7 +150,7 @@ claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp
 
 ## Dual-Protocol `/v1` Verification Gateway (`/v1/chat/completions` & `/v1/messages`)
 
-Point any OpenAI-compatible agent (`http://localhost:4310/v1`) or Anthropic-compatible agent (`http://localhost:4310`) to Flashpoint using virtual models `flashpoint/cegis-ultrafast` (`open-weight`) or `flashpoint/nexus-auto` (`nexus-auto`):
+Point any OpenAI-compatible agent (`http://localhost:4310/v1`) or Anthropic-compatible agent (`http://localhost:4310`) to Flashpoint using virtual models `flashpoint/cegis-ultrafast` (`open-weight`), `flashpoint/cegis-spot` (`50%-off` Spot CI), or `flashpoint/nexus-auto` (`nexus-auto`):
 
 ```bash
 # OpenAI Chat Completions Gateway
@@ -183,6 +198,8 @@ Every `/v1/chat/completions` and `/v1/messages` response includes verification t
 - `x-flashpoint-tok-per-sec`
 - `x-flashpoint-cost-saved-pct`
 - `x-flashpoint-execution-mode`
+- `x-flashpoint-serving-tier`
+- `x-flashpoint-lora-adapter` (when a Serverless LoRA adapter is active)
 - `x-flashpoint-attestation-sha256`
 
 ---
