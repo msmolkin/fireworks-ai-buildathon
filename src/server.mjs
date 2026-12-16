@@ -32,14 +32,15 @@ const EXPOSE_HEADERS = [
   "x-flashpoint-tests-passed",
   "x-flashpoint-tok-per-sec",
   "x-flashpoint-cost-saved-pct",
-  "x-flashpoint-execution-mode"
+  "x-flashpoint-execution-mode",
+  "x-flashpoint-attestation-sha256"
 ].join(", ");
 
 function setCorsHeaders(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Fireworks-Api-Key, x-anthropic-api-key, x-openai-api-key"
+    "Content-Type, Authorization, X-Fireworks-Api-Key, x-api-key, anthropic-version, x-anthropic-api-key, x-openai-api-key"
   );
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Expose-Headers", EXPOSE_HEADERS);
@@ -99,26 +100,54 @@ function getRequestOrigin(req, fallbackPort) {
   return `${proto}://${host}`;
 }
 
+function normalizeKeyToken(raw) {
+  if (typeof raw !== "string") return "";
+  const token = raw.trim();
+  if (!token) return "";
+  if (token === "demo-replay" || token === "replay") return "__FORCE_REPLAY__";
+  return token;
+}
+
 function extractApiKeyFromHeaders(req, bodyKey = "") {
-  if (bodyKey && String(bodyKey).trim()) {
-    return String(bodyKey).trim();
+  const fromBody = normalizeKeyToken(bodyKey == null ? "" : String(bodyKey));
+  if (fromBody) {
+    return fromBody;
   }
-  const fwHeader = req.headers["x-fireworks-api-key"];
-  if (typeof fwHeader === "string" && fwHeader.trim()) {
-    return fwHeader.trim();
+  const xApiKey = normalizeKeyToken(req.headers["x-api-key"]);
+  if (xApiKey) {
+    return xApiKey;
+  }
+  const fwHeader = normalizeKeyToken(req.headers["x-fireworks-api-key"]);
+  if (fwHeader) {
+    return fwHeader;
   }
   const auth = req.headers.authorization;
   if (typeof auth === "string" && auth.toLowerCase().startsWith("bearer ")) {
-    const token = auth.slice(7).trim();
-    if (token && token !== "demo-replay" && token !== "replay") {
-      return token;
-    }
-    return token === "demo-replay" || token === "replay" ? "__FORCE_REPLAY__" : "";
+    return normalizeKeyToken(auth.slice(7));
   }
   return "";
 }
 
-function resolveGatewayScenario(messages = [], flashpointMeta = {}, scenariosMod) {
+function extractMessageContentText(content) {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && part.type === "text" && typeof part.text === "string") {
+          return part.text;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+function resolveGatewayScenario(messages = [], flashpointMeta = {}, scenariosMod, systemText = "") {
   const allScenarios =
     typeof scenariosMod.listScenarios === "function"
       ? scenariosMod.listScenarios()
@@ -131,11 +160,12 @@ function resolveGatewayScenario(messages = [], flashpointMeta = {}, scenariosMod
     if (found) return found;
   }
 
-  const combinedText = Array.isArray(messages)
-    ? messages
-        .map((m) => (typeof m?.content === "string" ? m.content : ""))
-        .join("\n")
-    : "";
+  const combinedText = [
+    extractMessageContentText(systemText),
+    ...(Array.isArray(messages) ? messages.map((m) => extractMessageContentText(m?.content)) : [])
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   for (const s of allScenarios) {
     if (s?.id && combinedText.includes(s.id)) {
@@ -153,6 +183,65 @@ function resolveGatewayScenario(messages = [], flashpointMeta = {}, scenariosMod
     );
   }
   return allScenarios[0] || null;
+}
+
+function buildFlashpointHeaders(raceResult) {
+  const winner = raceResult.winner || {};
+  const metrics = raceResult.summaryMetrics || {};
+  return {
+    "x-flashpoint-winner-model": String(winner.apiModel || winner.modelId || "unknown"),
+    "x-flashpoint-cegis-rounds": String(raceResult.cegisRoundsUsed ?? 1),
+    "x-flashpoint-tests-passed": `${winner.totalTestsPassed ?? 0}/${winner.totalTestsRun ?? 0}`,
+    "x-flashpoint-tok-per-sec": String(winner.tokPerSec ?? metrics.peakTokPerSec ?? 0),
+    "x-flashpoint-cost-saved-pct": String(metrics.costSavedPct ?? 0),
+    "x-flashpoint-execution-mode": String(raceResult.executionMode || "replay"),
+    "x-flashpoint-attestation-sha256": String(raceResult.attestation?.digests?.bundleSha256 || "")
+  };
+}
+
+function buildFlashpointMeta(raceResult) {
+  const winner = raceResult.winner || {};
+  const metrics = raceResult.summaryMetrics || {};
+  return {
+    scenarioId: raceResult.scenarioId,
+    routingMode: raceResult.routingMode,
+    executionMode: raceResult.executionMode,
+    cegisRoundsUsed: raceResult.cegisRoundsUsed,
+    counterexamplesCaught: raceResult.counterexamplesCaught,
+    winnerModel: winner.modelId,
+    winnerStrategy: winner.strategy,
+    summaryMetrics: metrics,
+    attestation: raceResult.attestation
+  };
+}
+
+function resolveGatewayCredentials(req, bodyCreds = {}, fallbackKey = "") {
+  const headerKey = extractApiKeyFromHeaders(req, fallbackKey);
+  const apiKey =
+    headerKey === "__FORCE_REPLAY__"
+      ? ""
+      : headerKey || String(process.env.FIREWORKS_API_KEY || "").trim();
+
+  return {
+    forceReplay: headerKey === "__FORCE_REPLAY__",
+    credentials: {
+      apiKey,
+      anthropicApiKey:
+        bodyCreds.anthropicApiKey ||
+        req.headers["x-anthropic-api-key"] ||
+        process.env.ANTHROPIC_API_KEY ||
+        "",
+      openaiApiKey:
+        bodyCreds.openaiApiKey ||
+        req.headers["x-openai-api-key"] ||
+        process.env.OPENAI_API_KEY ||
+        "",
+      baseUrl:
+        bodyCreds.baseUrl ||
+        process.env.FIREWORKS_BASE_URL ||
+        FIREWORKS_DEFAULT_BASE_URL
+    }
+  };
 }
 
 function formatGatewayAssistantContent(result) {
@@ -245,6 +334,69 @@ export function createAppServer({
       cachedMutator = await import("./sandbox/mutator.mjs");
     }
     return cachedMutator;
+  }
+
+  async function executeGatewayRace(req, body, defaultModel) {
+    const [scenariosMod, verifierMod] = await Promise.all([getScenarios(), getVerifier()]);
+    const requestedModel = String(body.model || defaultModel);
+    const flashpointMeta = body.flashpoint && typeof body.flashpoint === "object" ? body.flashpoint : {};
+    const routingMode =
+      flashpointMeta.routingMode === "nexus-auto" ||
+      requestedModel === "flashpoint/nexus-auto" ||
+      requestedModel === "auto"
+        ? "nexus-auto"
+        : "open-weight";
+
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const userText = [
+      extractMessageContentText(body.system),
+      ...messages.map((m) => extractMessageContentText(m?.content))
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const extractedBlocks = parseCandidatePayload(userText);
+    const hasInlineCodeAndTests =
+      Boolean(flashpointMeta.buggyCode && flashpointMeta.baselineTests) ||
+      Boolean(extractedBlocks.patchedCode && extractedBlocks.adversarialTests);
+
+    const scenario = hasInlineCodeAndTests
+      ? null
+      : resolveGatewayScenario(messages, flashpointMeta, scenariosMod, body.system);
+
+    const buggyCode =
+      flashpointMeta.buggyCode ?? (hasInlineCodeAndTests ? extractedBlocks.patchedCode : undefined);
+    const baselineTests =
+      flashpointMeta.baselineTests ?? (hasInlineCodeAndTests ? extractedBlocks.adversarialTests : undefined);
+
+    const { forceReplay, credentials } = resolveGatewayCredentials(req, {}, flashpointMeta.apiKey);
+
+    const raceResult = await runSpeculativeRace({
+      scenario,
+      buggyCode,
+      baselineTests,
+      stackTrace: flashpointMeta.stackTrace,
+      routingMode,
+      executionMode: forceReplay ? "replay" : flashpointMeta.executionMode || "auto",
+      credentials,
+      verifier: verifierMod,
+      gatewayOrigin: getRequestOrigin(req, port)
+    });
+
+    const metrics = raceResult.summaryMetrics || {};
+    const assistantContent = formatGatewayAssistantContent(raceResult);
+    const promptTokens = raceResult.lanes.reduce((sum, l) => sum + (l.promptTokens || 0), 0);
+    const completionTokens = metrics.totalTokens || 0;
+
+    return {
+      requestedModel,
+      raceResult,
+      flashpointHeaders: buildFlashpointHeaders(raceResult),
+      flashpointSummary: buildFlashpointMeta(raceResult),
+      assistantContent,
+      promptTokens,
+      completionTokens
+    };
   }
 
   const server = http.createServer(async (req, res) => {
@@ -475,6 +627,162 @@ export function createAppServer({
         return;
       }
 
+      // 7b. Live 5-Scenario Fleet Sweep SSE (/api/benchmark)
+      if (method === "POST" && pathname === "/api/benchmark") {
+        const body = await readJsonBody(req);
+        const [scenariosMod, verifierMod] = await Promise.all([getScenarios(), getVerifier()]);
+        const rawList =
+          typeof scenariosMod.listScenarios === "function"
+            ? scenariosMod.listScenarios()
+            : scenariosMod.SCENARIOS || [];
+        const scenarios = rawList.map((item) => {
+          if (item.candidates && item.buggyCode && item.baselineTests) return item;
+          if (typeof scenariosMod.getScenarioById === "function") {
+            return scenariosMod.getScenarioById(item.id) || item;
+          }
+          return item;
+        });
+
+        const bodyCreds = body.credentials && typeof body.credentials === "object" ? body.credentials : {};
+        const { forceReplay, credentials } = resolveGatewayCredentials(
+          req,
+          {
+            anthropicApiKey: body.anthropicApiKey || bodyCreds.anthropicApiKey,
+            openaiApiKey: body.openaiApiKey || bodyCreds.openaiApiKey,
+            baseUrl: body.baseUrl || bodyCreds.baseUrl
+          },
+          body.apiKey ?? bodyCreds.apiKey
+        );
+
+        const routingMode = body.routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+        const requestedExecutionMode = forceReplay ? "replay" : body.executionMode || "auto";
+        const suiteExecutionMode =
+          requestedExecutionMode === "replay" ? "replay" : credentials.apiKey ? "live" : "replay";
+
+        setCorsHeaders(res);
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no"
+        });
+        res.flushHeaders?.();
+
+        let closed = false;
+        req.on("close", () => {
+          closed = true;
+        });
+
+        try {
+          writeSseEvent(res, "suite_start", {
+            totalScenarios: scenarios.length,
+            routingMode,
+            executionMode: suiteExecutionMode
+          });
+
+          const results = [];
+          const gatewayOrigin = getRequestOrigin(req, port);
+
+          for (let i = 0; i < scenarios.length; i += 1) {
+            if (closed) break;
+            const scenario = scenarios[i];
+
+            writeSseEvent(res, "scenario_start", {
+              index: i,
+              totalScenarios: scenarios.length,
+              scenarioId: scenario.id,
+              title: scenario.title,
+              domain: scenario.domain
+            });
+
+            const raceResult = await runSpeculativeRace({
+              scenario,
+              routingMode,
+              executionMode: requestedExecutionMode,
+              credentials,
+              verifier: verifierMod,
+              gatewayOrigin
+            });
+
+            const winner = raceResult.winner || {};
+            const metrics = raceResult.summaryMetrics || {};
+            const scenarioResult = {
+              scenarioId: scenario.id,
+              title: scenario.title,
+              domain: scenario.domain,
+              winnerStrategy: winner.strategy || null,
+              winnerModelId: winner.modelId || null,
+              cegisRoundsUsed: raceResult.cegisRoundsUsed,
+              counterexamplesCaught: raceResult.counterexamplesCaught,
+              testsPassed: winner.totalTestsPassed ?? 0,
+              testsRun: winner.totalTestsRun ?? 0,
+              passedAll: Boolean(winner.passedAll),
+              wallMs: metrics.wallMs ?? 0,
+              legacyWallMs: metrics.legacyWallMs ?? 0,
+              speedupFactor: metrics.speedupFactor ?? 0,
+              peakTokPerSec: metrics.peakTokPerSec ?? 0,
+              totalCostUsd: metrics.totalCostUsd ?? 0,
+              frontierCostUsd: metrics.frontierCostUsd ?? 0,
+              costSavedPct: metrics.costSavedPct ?? 0,
+              attestationSha256: raceResult.attestation?.digests?.bundleSha256 || ""
+            };
+
+            results.push(scenarioResult);
+            if (!closed) {
+              writeSseEvent(res, "scenario_complete", scenarioResult);
+            }
+          }
+
+          if (!closed) {
+            const totalWallMs = results.reduce((sum, r) => sum + (r.wallMs || 0), 0);
+            const totalLegacyWallMs = results.reduce((sum, r) => sum + (r.legacyWallMs || 0), 0);
+            const totalCostUsd = Number(
+              results.reduce((sum, r) => sum + (r.totalCostUsd || 0), 0).toFixed(6)
+            );
+            const totalFrontierCostUsd = Number(
+              results.reduce((sum, r) => sum + (r.frontierCostUsd || 0), 0).toFixed(6)
+            );
+            const aggregate = {
+              totalScenarios: results.length,
+              passedScenarios: results.filter((r) => r.passedAll).length,
+              testsPassed: results.reduce((sum, r) => sum + (r.testsPassed || 0), 0),
+              testsRun: results.reduce((sum, r) => sum + (r.testsRun || 0), 0),
+              totalCegisRounds: results.reduce((sum, r) => sum + (r.cegisRoundsUsed || 0), 0),
+              totalCounterexamplesCaught: results.reduce(
+                (sum, r) => sum + (r.counterexamplesCaught || 0),
+                0
+              ),
+              totalWallMs,
+              totalLegacyWallMs,
+              speedupFactor:
+                totalWallMs > 0 ? Number((totalLegacyWallMs / totalWallMs).toFixed(2)) : 0,
+              peakTokPerSec: Math.max(0, ...results.map((r) => r.peakTokPerSec || 0)),
+              totalCostUsd,
+              totalFrontierCostUsd,
+              costSavedPct:
+                totalFrontierCostUsd > 0
+                  ? Number(
+                      (((totalFrontierCostUsd - totalCostUsd) / totalFrontierCostUsd) * 100).toFixed(
+                        2
+                      )
+                    )
+                  : 0
+            };
+
+            writeSseEvent(res, "suite_complete", { aggregate, results });
+          }
+        } catch (err) {
+          if (!closed) {
+            writeSseEvent(res, "error", { message: err?.message || "Benchmark sweep failed" });
+          }
+        } finally {
+          if (!res.writableEnded) {
+            res.end();
+          }
+        }
+        return;
+      }
+
       // 8. OpenAI-Compatible Models List
       if (method === "GET" && pathname === "/v1/models") {
         const created = 1765843200;
@@ -507,76 +815,17 @@ export function createAppServer({
       // 9. OpenAI-Compatible Verification Gateway (/v1/chat/completions)
       if (method === "POST" && pathname === "/v1/chat/completions") {
         const body = await readJsonBody(req);
-        const [scenariosMod, verifierMod] = await Promise.all([getScenarios(), getVerifier()]);
+        const {
+          requestedModel,
+          flashpointHeaders,
+          flashpointSummary,
+          assistantContent,
+          promptTokens,
+          completionTokens
+        } = await executeGatewayRace(req, body, "flashpoint/cegis-ultrafast");
 
-        const requestedModel = String(body.model || "flashpoint/cegis-ultrafast");
-        const flashpointMeta = body.flashpoint && typeof body.flashpoint === "object" ? body.flashpoint : {};
-        const routingMode =
-          flashpointMeta.routingMode === "nexus-auto" ||
-          requestedModel === "flashpoint/nexus-auto" ||
-          requestedModel === "auto"
-            ? "nexus-auto"
-            : "open-weight";
-
-        const messages = Array.isArray(body.messages) ? body.messages : [];
-        const userText = messages
-          .map((m) => (typeof m?.content === "string" ? m.content : ""))
-          .join("\n");
-        const extractedBlocks = parseCandidatePayload(userText);
-        const hasInlineCodeAndTests =
-          Boolean(flashpointMeta.buggyCode && flashpointMeta.baselineTests) ||
-          Boolean(extractedBlocks.patchedCode && extractedBlocks.adversarialTests);
-
-        const scenario = hasInlineCodeAndTests
-          ? null
-          : resolveGatewayScenario(messages, flashpointMeta, scenariosMod);
-
-        const buggyCode = flashpointMeta.buggyCode ?? (hasInlineCodeAndTests ? extractedBlocks.patchedCode : undefined);
-        const baselineTests =
-          flashpointMeta.baselineTests ?? (hasInlineCodeAndTests ? extractedBlocks.adversarialTests : undefined);
-
-        const headerKey = extractApiKeyFromHeaders(req, flashpointMeta.apiKey);
-        const apiKey =
-          headerKey === "__FORCE_REPLAY__"
-            ? ""
-            : headerKey || String(process.env.FIREWORKS_API_KEY || "").trim();
-
-        const raceResult = await runSpeculativeRace({
-          scenario,
-          buggyCode,
-          baselineTests,
-          stackTrace: flashpointMeta.stackTrace,
-          routingMode,
-          executionMode:
-            headerKey === "__FORCE_REPLAY__"
-              ? "replay"
-              : flashpointMeta.executionMode || "auto",
-          credentials: {
-            apiKey,
-            anthropicApiKey: req.headers["x-anthropic-api-key"] || process.env.ANTHROPIC_API_KEY || "",
-            openaiApiKey: req.headers["x-openai-api-key"] || process.env.OPENAI_API_KEY || "",
-            baseUrl: process.env.FIREWORKS_BASE_URL || FIREWORKS_DEFAULT_BASE_URL
-          },
-          verifier: verifierMod,
-          gatewayOrigin: getRequestOrigin(req, port)
-        });
-
-        const winner = raceResult.winner || {};
-        const metrics = raceResult.summaryMetrics || {};
-        const flashpointHeaders = {
-          "x-flashpoint-winner-model": String(winner.apiModel || winner.modelId || "unknown"),
-          "x-flashpoint-cegis-rounds": String(raceResult.cegisRoundsUsed ?? 1),
-          "x-flashpoint-tests-passed": `${winner.totalTestsPassed ?? 0}/${winner.totalTestsRun ?? 0}`,
-          "x-flashpoint-tok-per-sec": String(winner.tokPerSec ?? metrics.peakTokPerSec ?? 0),
-          "x-flashpoint-cost-saved-pct": String(metrics.costSavedPct ?? 0),
-          "x-flashpoint-execution-mode": String(raceResult.executionMode || "replay")
-        };
-
-        const assistantContent = formatGatewayAssistantContent(raceResult);
         const completionId = `chatcmpl-flashpoint-${Date.now().toString(36)}`;
         const created = Math.floor(Date.now() / 1000);
-        const promptTokens = raceResult.lanes.reduce((sum, l) => sum + (l.promptTokens || 0), 0);
-        const completionTokens = metrics.totalTokens || 0;
 
         if (body.stream === true) {
           setCorsHeaders(res);
@@ -649,16 +898,116 @@ export function createAppServer({
               completion_tokens: completionTokens,
               total_tokens: promptTokens + completionTokens
             },
-            flashpoint: {
-              scenarioId: raceResult.scenarioId,
-              routingMode: raceResult.routingMode,
-              executionMode: raceResult.executionMode,
-              cegisRoundsUsed: raceResult.cegisRoundsUsed,
-              counterexamplesCaught: raceResult.counterexamplesCaught,
-              winnerModel: winner.modelId,
-              winnerStrategy: winner.strategy,
-              summaryMetrics: metrics
+            flashpoint: flashpointSummary
+          },
+          flashpointHeaders
+        );
+        return;
+      }
+
+      // 9b. Anthropic Messages API Verification Gateway (/v1/messages)
+      if (method === "POST" && pathname === "/v1/messages") {
+        const body = await readJsonBody(req);
+        const {
+          requestedModel,
+          flashpointHeaders,
+          flashpointSummary,
+          assistantContent,
+          promptTokens,
+          completionTokens
+        } = await executeGatewayRace(req, body, "flashpoint/cegis-ultrafast");
+
+        const messageId = `msg_flashpoint_${Date.now().toString(36)}`;
+
+        if (body.stream === true) {
+          setCorsHeaders(res);
+          for (const [k, v] of Object.entries(flashpointHeaders)) {
+            res.setHeader(k, v);
+          }
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive"
+          });
+
+          writeSseEvent(res, "message_start", {
+            type: "message_start",
+            message: {
+              id: messageId,
+              type: "message",
+              role: "assistant",
+              content: [],
+              model: requestedModel,
+              stop_reason: null,
+              stop_sequence: null,
+              usage: {
+                input_tokens: promptTokens,
+                output_tokens: 0
+              }
             }
+          });
+
+          writeSseEvent(res, "content_block_start", {
+            type: "content_block_start",
+            index: 0,
+            content_block: {
+              type: "text",
+              text: ""
+            }
+          });
+
+          const chunkSize = 180;
+          for (let i = 0; i < assistantContent.length; i += chunkSize) {
+            const deltaText = assistantContent.slice(i, i + chunkSize);
+            writeSseEvent(res, "content_block_delta", {
+              type: "content_block_delta",
+              index: 0,
+              delta: {
+                type: "text_delta",
+                text: deltaText
+              }
+            });
+          }
+
+          writeSseEvent(res, "content_block_stop", {
+            type: "content_block_stop",
+            index: 0
+          });
+
+          writeSseEvent(res, "message_delta", {
+            type: "message_delta",
+            delta: {
+              stop_reason: "end_turn",
+              stop_sequence: null
+            },
+            usage: {
+              output_tokens: completionTokens
+            }
+          });
+
+          writeSseEvent(res, "message_stop", {
+            type: "message_stop"
+          });
+          res.end();
+          return;
+        }
+
+        sendJson(
+          res,
+          200,
+          {
+            id: messageId,
+            type: "message",
+            role: "assistant",
+            model: requestedModel,
+            content: [{ type: "text", text: assistantContent }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: {
+              input_tokens: promptTokens,
+              output_tokens: completionTokens
+            },
+            flashpoint: flashpointSummary
           },
           flashpointHeaders
         );
