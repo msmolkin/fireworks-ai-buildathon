@@ -150,6 +150,28 @@ function extractMessageContentText(content) {
   return "";
 }
 
+function normalizeCodeForComparison(value) {
+  return String(value ?? "").replace(/\r\n/g, "\n");
+}
+
+function isCodeModifiedFromScenario(scenario, buggyCode, baselineTests) {
+  if (!scenario) return false;
+  if (
+    buggyCode != null &&
+    normalizeCodeForComparison(buggyCode) !== normalizeCodeForComparison(scenario.buggyCode)
+  ) {
+    return true;
+  }
+  if (
+    baselineTests != null &&
+    normalizeCodeForComparison(baselineTests) !==
+      normalizeCodeForComparison(scenario.baselineTests)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function resolveGatewayScenario(messages = [], flashpointMeta = {}, scenariosMod, systemText = "") {
   const allScenarios =
     typeof scenariosMod.listScenarios === "function"
@@ -393,23 +415,116 @@ export function createAppServer({
       .join("\n");
 
     const extractedBlocks = parseCandidatePayload(userText);
-    const hasInlineCodeAndTests =
-      Boolean(flashpointMeta.buggyCode && flashpointMeta.baselineTests) ||
-      Boolean(extractedBlocks.patchedCode && extractedBlocks.adversarialTests);
+    const hasMessageExtractedBlocks = Boolean(
+      extractedBlocks.patchedCode && extractedBlocks.adversarialTests
+    );
+    const requestedScenarioId =
+      typeof flashpointMeta.scenarioId === "string" ? flashpointMeta.scenarioId.trim() : "";
 
-    const scenario = hasInlineCodeAndTests
-      ? null
-      : resolveGatewayScenario(messages, flashpointMeta, scenariosMod, body.system);
+    let scenario = null;
+    let scenarioId = "custom";
+
+    if (requestedScenarioId === "custom") {
+      scenario = null;
+      scenarioId = "custom";
+    } else if (requestedScenarioId) {
+      const resolvedScenario =
+        typeof scenariosMod.getScenarioById === "function"
+          ? scenariosMod.getScenarioById(requestedScenarioId)
+          : resolveGatewayScenario(messages, flashpointMeta, scenariosMod, body.system);
+
+      if (resolvedScenario) {
+        if (
+          isCodeModifiedFromScenario(
+            resolvedScenario,
+            flashpointMeta.buggyCode,
+            flashpointMeta.baselineTests
+          )
+        ) {
+          scenario = null;
+          scenarioId = `${resolvedScenario.id}-modified`;
+        } else {
+          scenario = resolvedScenario;
+          scenarioId = resolvedScenario.id;
+        }
+      } else if (
+        hasMessageExtractedBlocks ||
+        (flashpointMeta.buggyCode && flashpointMeta.baselineTests)
+      ) {
+        scenario = null;
+        scenarioId = requestedScenarioId;
+      } else {
+        const fallbackScenario = resolveGatewayScenario(
+          messages,
+          flashpointMeta,
+          scenariosMod,
+          body.system
+        );
+        if (
+          fallbackScenario &&
+          !isCodeModifiedFromScenario(
+            fallbackScenario,
+            flashpointMeta.buggyCode,
+            flashpointMeta.baselineTests
+          )
+        ) {
+          scenario = fallbackScenario;
+          scenarioId = fallbackScenario.id;
+        } else {
+          scenario = null;
+          scenarioId = requestedScenarioId;
+        }
+      }
+    } else if (
+      hasMessageExtractedBlocks ||
+      (flashpointMeta.buggyCode && flashpointMeta.baselineTests)
+    ) {
+      scenario = null;
+      scenarioId = "custom";
+    } else {
+      const resolvedScenario = resolveGatewayScenario(
+        messages,
+        flashpointMeta,
+        scenariosMod,
+        body.system
+      );
+      if (
+        resolvedScenario &&
+        isCodeModifiedFromScenario(
+          resolvedScenario,
+          flashpointMeta.buggyCode,
+          flashpointMeta.baselineTests
+        )
+      ) {
+        scenario = null;
+        scenarioId = `${resolvedScenario.id}-modified`;
+      } else {
+        scenario = resolvedScenario;
+        scenarioId = resolvedScenario?.id || "custom";
+      }
+    }
 
     const buggyCode =
-      flashpointMeta.buggyCode ?? (hasInlineCodeAndTests ? extractedBlocks.patchedCode : undefined);
+      flashpointMeta.buggyCode ??
+      (scenario ? undefined : extractedBlocks.patchedCode || undefined);
     const baselineTests =
-      flashpointMeta.baselineTests ?? (hasInlineCodeAndTests ? extractedBlocks.adversarialTests : undefined);
+      flashpointMeta.baselineTests ??
+      (scenario ? undefined : extractedBlocks.adversarialTests || undefined);
 
-    const { forceReplay, credentials } = resolveGatewayCredentials(req, {}, flashpointMeta.apiKey);
+    const bodyCreds =
+      body.credentials && typeof body.credentials === "object" ? body.credentials : {};
+    const { forceReplay, credentials } = resolveGatewayCredentials(
+      req,
+      {
+        ...bodyCreds,
+        baseUrl: body.baseUrl || bodyCreds.baseUrl || flashpointMeta.baseUrl
+      },
+      flashpointMeta.apiKey ?? body.apiKey ?? bodyCreds.apiKey
+    );
 
     const raceResult = await runSpeculativeRace({
       scenario,
+      scenarioId,
       buggyCode,
       baselineTests,
       stackTrace: flashpointMeta.stackTrace,
@@ -518,8 +633,11 @@ export function createAppServer({
       // 4. Nexus CLI & Gateway Config Exporter
       if (method === "POST" && pathname === "/api/nexus/config") {
         const body = await readJsonBody(req);
+        const { servingTier, loraModel } = resolveServingAndLoraOptions(body);
         const config = generateNexusConfigs({
           routingMode: body.routingMode || "open-weight",
+          servingTier,
+          loraModel,
           preferredModel: body.preferredModel || "deepseek-v4p1-flash-1017-ultrafast",
           gatewayOrigin: body.gatewayOrigin || getRequestOrigin(req, port)
         });
@@ -609,9 +727,19 @@ export function createAppServer({
       if (method === "POST" && pathname === "/api/race") {
         const body = await readJsonBody(req);
         const [scenariosMod, verifierMod] = await Promise.all([getScenarios(), getVerifier()]);
-        const scenario = body.scenarioId && typeof scenariosMod.getScenarioById === "function"
-          ? scenariosMod.getScenarioById(body.scenarioId)
-          : null;
+        const matchedScenario =
+          body.scenarioId && typeof scenariosMod.getScenarioById === "function"
+            ? scenariosMod.getScenarioById(body.scenarioId)
+            : null;
+        const scenarioModified = isCodeModifiedFromScenario(
+          matchedScenario,
+          body.buggyCode,
+          body.baselineTests
+        );
+        const scenario = scenarioModified ? null : matchedScenario;
+        const scenarioId = scenarioModified
+          ? `${matchedScenario.id}-modified`
+          : matchedScenario?.id || body.scenarioId || "custom";
 
         const bodyCreds = body.credentials && typeof body.credentials === "object" ? body.credentials : {};
         const headerKey = extractApiKeyFromHeaders(req, body.apiKey ?? bodyCreds.apiKey);
@@ -639,6 +767,7 @@ export function createAppServer({
         try {
           await runSpeculativeRace({
             scenario,
+            scenarioId,
             buggyCode: body.buggyCode,
             baselineTests: body.baselineTests,
             stackTrace: body.stackTrace,
@@ -774,6 +903,9 @@ export function createAppServer({
               scenarioId: scenario.id,
               title: scenario.title,
               domain: scenario.domain,
+              servingTier,
+              routingMode,
+              executionMode: raceResult.executionMode || suiteExecutionMode,
               winnerStrategy: winner.strategy || null,
               winnerModelId: winner.modelId || null,
               cegisRoundsUsed: raceResult.cegisRoundsUsed,
@@ -833,7 +965,18 @@ export function createAppServer({
                   : 0
             };
 
-            writeSseEvent(res, "suite_complete", { aggregate, results });
+            writeSseEvent(res, "suite_complete", {
+              aggregate: {
+                ...aggregate,
+                servingTier,
+                routingMode,
+                executionMode: suiteExecutionMode
+              },
+              results,
+              servingTier,
+              routingMode,
+              executionMode: suiteExecutionMode
+            });
           }
         } catch (err) {
           if (!closed) {

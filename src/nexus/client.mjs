@@ -172,14 +172,21 @@ export function parseCandidatePayload(rawText = "") {
     }
   }
 
-  // 2. Extract fenced code blocks
+  // 2. Extract fenced code blocks (ignore diff/patch/text fences)
   const fenceRegex = /```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```/g;
   const codeBlocks = [];
   let match;
   while ((match = fenceRegex.exec(text)) !== null) {
     const lang = (match[1] || "").toLowerCase();
     const content = (match[2] || "").trim();
-    if (content && lang !== "json") {
+    if (
+      content &&
+      lang !== "json" &&
+      lang !== "diff" &&
+      lang !== "patch" &&
+      lang !== "text" &&
+      lang !== "txt"
+    ) {
       codeBlocks.push({ lang, content, index: match.index });
     }
   }
@@ -383,14 +390,18 @@ async function streamLiveCompletion({
         }
       }
 
-      const delta = parsed?.choices?.[0]?.delta?.content || "";
-      if (!delta) continue;
+      const deltaObj = parsed?.choices?.[0]?.delta;
+      const contentDelta = deltaObj?.content || "";
+      const reasoningDelta = deltaObj?.reasoning_content || "";
+      if (!contentDelta && !reasoningDelta) continue;
 
-      rawText += delta;
       const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
       if (ttftMs === null) {
         ttftMs = elapsedMs;
       }
+      if (!contentDelta) continue;
+
+      rawText += contentDelta;
       const tokensGenerated = usageCompletionTokens ?? estimateTokens(rawText);
       const decodeSeconds = Math.max(0.01, (elapsedMs - ttftMs) / 1000 || elapsedMs / 1000);
       const tokPerSec = Math.round(tokensGenerated / decodeSeconds);
@@ -398,7 +409,7 @@ async function streamLiveCompletion({
 
       if (onToken) {
         onToken({
-          chunk: delta,
+          chunk: contentDelta,
           tokensGenerated,
           ttftMs,
           elapsedMs,

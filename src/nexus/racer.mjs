@@ -59,6 +59,8 @@ function compareCandidates(a, b) {
  */
 export async function runSpeculativeRace({
   scenario = null,
+  scenarioId = "custom",
+  synthesizedCandidates: preSynthesizedCandidates = null,
   buggyCode,
   baselineTests,
   stackTrace,
@@ -76,6 +78,7 @@ export async function runSpeculativeRace({
   }
 
   const raceStartedAt = performance.now();
+  const effectiveScenarioId = scenario?.id || scenarioId || "custom";
   const effectiveBuggyCode = buggyCode ?? scenario?.buggyCode ?? "";
   const effectiveBaselineTests = baselineTests ?? scenario?.baselineTests ?? "";
   const effectiveStackTrace = stackTrace ?? scenario?.stackTrace ?? "";
@@ -144,8 +147,11 @@ export async function runSpeculativeRace({
   const strategies = ["surgical", "hardened", "adversarial"];
   const fallbackReplayCode = baseline.passed ? effectiveBuggyCode : effectiveBuggyCode;
 
-  let synthesizedCandidates = null;
-  if (!scenario && resolvedExecutionMode === "replay") {
+  let synthesizedCandidates =
+    preSynthesizedCandidates && typeof preSynthesizedCandidates === "object"
+      ? preSynthesizedCandidates?.candidates || preSynthesizedCandidates
+      : null;
+  if (!scenario && !synthesizedCandidates && resolvedExecutionMode === "replay") {
     try {
       const synthMod = await import("../sandbox/synthesizer.mjs");
       if (typeof synthMod?.synthesizeOfflineCandidates === "function") {
@@ -414,19 +420,24 @@ export async function runSpeculativeRace({
     peakTokPerSec
   };
 
-  const actualExecutionMode = lanesList.some((l) => l.executionMode === "live")
-    ? "live"
-    : "replay";
+  const actualExecutionMode =
+    lanesList.some((l) => l.executionMode === "live") || cegisRepair?.executionMode === "live"
+      ? "live"
+      : "replay";
 
   const nexusConfig = generateNexusConfigs({
     routingMode: route.routingMode,
+    servingTier: route.servingTier,
+    loraModel: route.loraAdapter || "",
     preferredModel: winner?.modelId || "deepseek-v4p1-flash-1017-ultrafast",
     gatewayOrigin
   });
 
   const attestation = createVerificationAttestation({
-    scenarioId: scenario?.id || "custom",
+    scenarioId: effectiveScenarioId,
     routingMode: route.routingMode,
+    servingTier: route.servingTier,
+    loraAdapter: route.loraAdapter,
     executionMode: actualExecutionMode,
     buggyCode: effectiveBuggyCode,
     baselineTests: effectiveBaselineTests,
@@ -437,7 +448,7 @@ export async function runSpeculativeRace({
   });
 
   const completePayload = {
-    scenarioId: scenario?.id || "custom",
+    scenarioId: effectiveScenarioId,
     routingMode: route.routingMode,
     servingTier: route.servingTier,
     loraAdapter: route.loraAdapter,

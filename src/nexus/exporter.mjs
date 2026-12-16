@@ -1,4 +1,8 @@
-import { FIREWORKS_DEFAULT_BASE_URL, MODELS } from "./catalog.mjs";
+import {
+  FIREWORKS_DEFAULT_BASE_URL,
+  MODELS,
+  isValidFireworksLoraId
+} from "./catalog.mjs";
 
 /**
  * Generate ready-to-run Fireworks Nexus CLI commands, harness configs,
@@ -6,19 +10,37 @@ import { FIREWORKS_DEFAULT_BASE_URL, MODELS } from "./catalog.mjs";
  */
 export function generateNexusConfigs({
   routingMode = "open-weight",
+  servingTier = "ultrafast",
+  loraModel = "",
   preferredModel = "deepseek-v4p1-flash-1017-ultrafast",
   gatewayOrigin = "http://localhost:4310"
 } = {}) {
   const normalizedMode = routingMode === "nexus-auto" ? "nexus-auto" : "open-weight";
+  const effectiveTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const rawLora = String(loraModel || "").trim();
+  const cleanLora = isValidFireworksLoraId(rawLora) ? rawLora : "";
+
   const resolvedModelId =
     normalizedMode === "nexus-auto" && preferredModel === "deepseek-v4p1-flash-1017-ultrafast"
       ? "auto"
       : preferredModel;
 
-  const modelSpec = MODELS[resolvedModelId] || MODELS["deepseek-v4p1-flash-1017-ultrafast"];
+  const modelSpec =
+    MODELS[resolvedModelId] ||
+    (isValidFireworksLoraId(resolvedModelId)
+      ? {
+          id: resolvedModelId,
+          apiModel: resolvedModelId,
+          label: `Serverless LoRA (${resolvedModelId.split("/").pop()})`
+        }
+      : MODELS["deepseek-v4p1-flash-1017-ultrafast"]);
   const apiModel = modelSpec.apiModel;
   const gatewayModel =
-    normalizedMode === "nexus-auto" ? "flashpoint/nexus-auto" : "flashpoint/cegis-ultrafast";
+    normalizedMode === "nexus-auto"
+      ? "flashpoint/nexus-auto"
+      : effectiveTier === "spot"
+        ? "flashpoint/cegis-spot"
+        : "flashpoint/cegis-ultrafast";
   const cleanOrigin = String(gatewayOrigin || "http://localhost:4310").replace(/\/+$/, "");
 
   const claudeSettings = {
@@ -74,6 +96,18 @@ export function generateNexusConfigs({
     }
   };
 
+  const flashpointMetaEntries = [
+    `"scenarioId": "webhook-idempotency"`,
+    `"routingMode": "${normalizedMode}"`
+  ];
+  if (effectiveTier !== "ultrafast") {
+    flashpointMetaEntries.push(`"servingTier": "${effectiveTier}"`);
+  }
+  if (cleanLora) {
+    flashpointMetaEntries.push(`"loraModel": "${cleanLora}"`);
+  }
+  const flashpointMetaJson = `{ ${flashpointMetaEntries.join(", ")} }`;
+
   const gatewayCurl = [
     `curl -i -sS -X POST "${cleanOrigin}/v1/chat/completions" \\`,
     `  -H "Content-Type: application/json" \\`,
@@ -83,7 +117,7 @@ export function generateNexusConfigs({
     `    "messages": [`,
     `      { "role": "user", "content": "Verify and patch the webhook-idempotency incident via 2-round CEGIS." }`,
     `    ],`,
-    `    "flashpoint": { "scenarioId": "webhook-idempotency", "routingMode": "${normalizedMode}" }`,
+    `    "flashpoint": ${flashpointMetaJson}`,
     `  }'`
   ].join("\n");
 
@@ -98,7 +132,7 @@ export function generateNexusConfigs({
     `    "messages": [`,
     `      { "role": "user", "content": "Verify and patch the webhook-idempotency incident via 2-round CEGIS." }`,
     `    ],`,
-    `    "flashpoint": { "scenarioId": "webhook-idempotency", "routingMode": "${normalizedMode}" }`,
+    `    "flashpoint": ${flashpointMetaJson}`,
     `  }'`
   ].join("\n");
 
@@ -113,6 +147,8 @@ export function generateNexusConfigs({
 
   return {
     routingMode: normalizedMode,
+    servingTier: effectiveTier,
+    loraAdapter: cleanLora || null,
     preferredModel: modelSpec.id,
     apiModel,
     gatewayModel,

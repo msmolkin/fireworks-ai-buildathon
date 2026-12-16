@@ -13,6 +13,8 @@ function sha256Hex(value) {
 export function createVerificationAttestation({
   scenarioId = "custom",
   routingMode = "open-weight",
+  servingTier = "ultrafast",
+  loraAdapter = null,
   executionMode = "replay",
   buggyCode = "",
   baselineTests = "",
@@ -21,6 +23,8 @@ export function createVerificationAttestation({
   counterexamplesCaught = 0,
   summaryMetrics = {}
 } = {}) {
+  const effectiveTier = servingTier === "spot" ? "spot" : "ultrafast";
+  const effectiveLora = loraAdapter ? String(loraAdapter).trim() : null;
   const verifiedPatch = winner?.patchedCode || winner?.repairedCode || "";
   const buggyCodeSha256 = sha256Hex(buggyCode);
   const baselineTestsSha256 = sha256Hex(baselineTests);
@@ -35,7 +39,7 @@ export function createVerificationAttestation({
   };
   const verified = Boolean(winner?.passedAll);
 
-  const canonicalBundle = JSON.stringify({
+  const bundlePayload = {
     schemaVersion: "1.0",
     scenarioId,
     routingMode,
@@ -49,7 +53,13 @@ export function createVerificationAttestation({
       baselineTestsSha256,
       verifiedPatchSha256
     }
-  });
+  };
+  if (effectiveTier !== "ultrafast" || effectiveLora !== null) {
+    bundlePayload.servingTier = effectiveTier;
+    bundlePayload.loraAdapter = effectiveLora;
+  }
+
+  const canonicalBundle = JSON.stringify(bundlePayload);
   const bundleSha256 = sha256Hex(canonicalBundle);
 
   return {
@@ -58,6 +68,8 @@ export function createVerificationAttestation({
     timestamp: new Date().toISOString(),
     scenarioId,
     routingMode,
+    servingTier: effectiveTier,
+    loraAdapter: effectiveLora,
     executionMode,
     cegisRoundsUsed,
     counterexamplesCaught,

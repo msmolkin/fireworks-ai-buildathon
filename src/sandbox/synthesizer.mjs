@@ -230,7 +230,7 @@ function buildAdversarialTests() {
 
 /**
  * Synthesize offline surgical, hardened, and adversarial candidate patches for custom incidents.
- * Evaluates up to 16 heuristic repairs in parallel batches of 4 when a verifier and baselineTests are provided.
+ * Evaluates up to 24 heuristic repairs in parallel batches of 4 when a verifier and baselineTests are provided.
  */
 export async function synthesizeOfflineCandidates({
   buggyCode = "",
@@ -241,7 +241,7 @@ export async function synthesizeOfflineCandidates({
   const tests = String(baselineTests || "");
   const adversarialTests = buildAdversarialTests();
 
-  const repairs = generateHeuristicRepairs(source).slice(0, 16);
+  const repairs = generateHeuristicRepairs(source).slice(0, 24);
   const passingRepairs = [];
 
   const canVerify =
