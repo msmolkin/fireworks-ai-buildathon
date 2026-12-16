@@ -447,7 +447,7 @@ button:disabled {
 }
 
 .tab-btn {
-  padding: 9px 16px;
+  padding: 9px 13px;
   background-color: transparent;
   border: none;
   border-right: 1px solid var(--border-hairline);
@@ -810,6 +810,7 @@ button:disabled {
 .inspector-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -922,6 +923,10 @@ button:disabled {
   border-top: 1px solid var(--border-hairline);
 }
 
+.v1-protocol-meta {
+  margin: 0 0 10px;
+}
+
 .v1-header-row {
   display: flex;
   justify-content: space-between;
@@ -934,11 +939,112 @@ button:disabled {
 
 .v1-header-key {
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .v1-header-val {
   color: var(--text-primary);
   font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* 5-Incident Suite & Team ROI Simulator */
+.suite-matrix-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.suite-table th,
+.suite-table td {
+  padding: 9px 10px;
+}
+
+.roi-simulator {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.roi-header .sub-title {
+  margin-bottom: 4px;
+}
+
+.roi-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  background-color: var(--bg-subtle);
+  border-radius: 6px;
+}
+
+.roi-slider-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.roi-slider {
+  flex: 1 1 180px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  height: 6px;
+  margin: 0;
+}
+
+.roi-slider-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 96px;
+  text-align: right;
+}
+
+.roi-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.roi-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-right: 1px solid var(--border-hairline);
+}
+
+.roi-metric-cell:last-child {
+  border-right: none;
+}
+
+.roi-metric-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.roi-metric-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.roi-metric-value.metric-val-pass {
+  color: var(--pass);
+}
+
+.roi-metric-value.metric-val-accent {
+  color: var(--accent);
 }
 
 /* Nexus CLI grid */
@@ -1096,11 +1202,36 @@ button:disabled {
 
   .segmented-control {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .segmented-control .segment-option {
-    flex: 1;
+    flex: 1 1 auto;
     text-align: center;
+    min-width: 0;
+  }
+
+  .segment-option span {
+    white-space: normal;
+  }
+
+  .roi-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .roi-metric-cell {
+    border-right: none;
+    border-bottom: 1px solid var(--border-hairline);
+    padding: 10px 4px;
+  }
+
+  .roi-metric-cell:last-child {
+    border-bottom: none;
+  }
+
+  .roi-slider-value {
+    min-width: 0;
+    text-align: left;
   }
 
   .tour-banner-inner {

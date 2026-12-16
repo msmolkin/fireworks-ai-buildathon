@@ -1,3 +1,59 @@
+export const CUSTOM_SCENARIO_STARTER = {
+  id: "custom",
+  title: "Custom module & test",
+  domain: "Editable ESM",
+  severity: "P2",
+  summary: "Editable 22-line tiered discount module with an inclusive boundary bug (subtotal > 100 vs >= 100).",
+  stackTrace: [
+    "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+    "  actual: { tier: 'standard', rate: 0, discount: 0, total: 100 }",
+    "  expected: { tier: 'silver', rate: 0.15, discount: 15, total: 85 }",
+    "    at TestContext.<anonymous> (suite.test.mjs:11:10)"
+  ].join("\n"),
+  buggyCode: [
+    "/**",
+    " * Compute tiered order discount for cart checkout.",
+    " * Gold: >= 250 (20% off), Silver: >= 100 (15% off), Standard: < 100 (0% off).",
+    " */",
+    "export function calculateTierDiscount(subtotal = 0, vipBonus = false) {",
+    "  if (typeof subtotal !== \"number\" || Number.isNaN(subtotal) || subtotal < 0) {",
+    "    throw new RangeError(\"subtotal must be a non-negative number\");",
+    "  }",
+    "  let rate = 0;",
+    "  let tier = \"standard\";",
+    "  if (subtotal >= 250) {",
+    "    rate = 0.2;",
+    "    tier = \"gold\";",
+    "  } else if (subtotal > 100) {",
+    "    rate = 0.15;",
+    "    tier = \"silver\";",
+    "  }",
+    "",
+    "  const effectiveRate = vipBonus && rate > 0 ? rate + 0.05 : rate;",
+    "  const discount = Number((subtotal * effectiveRate).toFixed(2));",
+    "  return { tier, rate: effectiveRate, discount, total: Number((subtotal - discount).toFixed(2)) };",
+    "}"
+  ].join("\n"),
+  baselineTests: [
+    "import test from \"node:test\";",
+    "import assert from \"node:assert/strict\";",
+    "import { calculateTierDiscount } from \"./target.mjs\";",
+    "",
+    "test(\"standard and gold tiers compute expected totals\", () => {",
+    "  assert.deepEqual(calculateTierDiscount(80), { tier: \"standard\", rate: 0, discount: 0, total: 80 });",
+    "  assert.deepEqual(calculateTierDiscount(250), { tier: \"gold\", rate: 0.2, discount: 50, total: 200 });",
+    "});",
+    "",
+    "test(\"silver tier applies at exact 100 boundary\", () => {",
+    "  assert.deepEqual(calculateTierDiscount(100), { tier: \"silver\", rate: 0.15, discount: 15, total: 85 });",
+    "});",
+    "",
+    "test(\"vip bonus stacks on silver tier at 100 boundary\", () => {",
+    "  assert.deepEqual(calculateTierDiscount(100, true), { tier: \"silver\", rate: 0.2, discount: 20, total: 80 });",
+    "});"
+  ].join("\n")
+};
+
 export const TOUR_STEPS = [
   {
     id: "baseline",
@@ -20,7 +76,7 @@ export const TOUR_STEPS = [
   {
     id: "gateway",
     title: "Test /v1 gateway & Nexus CLI",
-    body: "Invoke POST /v1/chat/completions to inspect x-flashpoint-* verification headers and export Fireworks Nexus CLI configs.",
+    body: "Invoke POST /v1/chat/completions or /v1/messages to inspect x-flashpoint-* headers, SHA-256 attestation, and Nexus configs.",
     actionLabel: "Test /v1 gateway"
   }
 ];
@@ -174,6 +230,7 @@ export function createStore() {
     stackTrace: "",
     leftTab: "code",
     rightTab: "diff",
+    v1Protocol: "openai",
     nexusHarness: "claude",
     nexusConfig: null,
     baselineResult: null,
@@ -185,6 +242,7 @@ export function createStore() {
     lanes: createDefaultLanes(initialRoutingMode),
     cegisRepair: null,
     winner: null,
+    attestation: null,
     summaryMetrics: null,
     velocity: {
       fastTokens: 0,
@@ -200,6 +258,11 @@ export function createStore() {
     selectedLaneKey: null,
     v1Result: null,
     v1Loading: false,
+    suiteRunning: false,
+    suiteStatus: "",
+    suiteResults: [],
+    suiteAggregate: null,
+    roiRepairsPerDay: 250,
     keyVerifyResult: null,
     keyVerifying: false,
     tour: {

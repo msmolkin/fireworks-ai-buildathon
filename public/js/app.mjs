@@ -1,4 +1,5 @@
 import {
+  CUSTOM_SCENARIO_STARTER,
   TOUR_STEPS,
   createDefaultLanes,
   createInitialVelocity,
@@ -14,8 +15,10 @@ import {
   renderGatewayCurl,
   renderLaneMatrix,
   renderNexusConfig,
+  renderRoiSimulator,
   renderRouteAnalysis,
   renderScenarioSelect,
+  renderSuiteMatrix,
   renderSummaryMetrics,
   renderTapLog,
   renderUnifiedDiff,
@@ -60,9 +63,11 @@ const dom = {
 
   diffMeta: document.getElementById("diff-meta"),
   diffViewer: document.getElementById("diff-viewer"),
+  btnDownloadReceipt: document.getElementById("btn-download-receipt"),
   btnCopyDiff: document.getElementById("btn-copy-diff"),
   btnApplyFix: document.getElementById("btn-apply-fix"),
   tapLogViewer: document.getElementById("tap-log-viewer"),
+  v1ProtocolMeta: document.getElementById("v1-protocol-meta"),
   v1CurlPre: document.getElementById("v1-curl-pre"),
   btnCopyV1Curl: document.getElementById("btn-copy-v1-curl"),
   btnTestV1: document.getElementById("btn-test-v1"),
@@ -74,6 +79,15 @@ const dom = {
   nexusCfgPre: document.getElementById("nexus-cfg-pre"),
   btnCopyNexusCmd: document.getElementById("btn-copy-nexus-cmd"),
   btnCopyNexusCfg: document.getElementById("btn-copy-nexus-cfg"),
+  btnRunSuite: document.getElementById("btn-run-suite"),
+  suiteStatusLine: document.getElementById("suite-status-line"),
+  suiteTableBody: document.getElementById("suite-table-body"),
+  roiSlider: document.getElementById("roi-slider"),
+  roiBasisLine: document.getElementById("roi-basis-line"),
+  roiRepairsValue: document.getElementById("roi-repairs-value"),
+  roiMonthlySpend: document.getElementById("roi-monthly-spend"),
+  roiAnnualSpend: document.getElementById("roi-annual-spend"),
+  roiHoursSaved: document.getElementById("roi-hours-saved"),
 
   drawerBackdrop: document.getElementById("key-drawer-backdrop"),
   drawer: document.getElementById("key-drawer"),
@@ -130,7 +144,8 @@ function setActiveTab(groupPrefix, activeKey) {
           diff: ["tab-right-diff", "panel-right-diff"],
           tap: ["tab-right-tap", "panel-right-tap"],
           v1: ["tab-right-v1", "panel-right-v1"],
-          nexus: ["tab-right-nexus", "panel-right-nexus"]
+          nexus: ["tab-right-nexus", "panel-right-nexus"],
+          suite: ["tab-right-suite", "panel-right-suite"]
         };
 
   for (const [key, [tabId, panelId]] of Object.entries(mapping)) {
@@ -172,15 +187,30 @@ function render(state) {
   renderLaneMatrix(dom.laneTableBody, state.lanes, state.selectedLaneKey, state.winner);
 
   const patchData = getSelectedPatchData(state);
-  renderUnifiedDiff(dom.diffViewer, dom.diffMeta, dom.btnApplyFix, patchData);
+  renderUnifiedDiff(
+    dom.diffViewer,
+    dom.diffMeta,
+    dom.btnApplyFix,
+    patchData,
+    dom.btnDownloadReceipt,
+    state.attestation
+  );
   renderTapLog(dom.tapLogViewer, state.baselineResult, state.lanes, state.cegisRepair);
+  if (dom.v1ProtocolMeta) {
+    dom.v1ProtocolMeta.textContent =
+      state.v1Protocol === "anthropic"
+        ? "Drop-in Anthropic Messages verification proxy (/v1/messages) returning x-flashpoint-* telemetry and SHA-256 attestation headers."
+        : "Drop-in OpenAI Chat Completions verification proxy (/v1/chat/completions) returning x-flashpoint-* telemetry and SHA-256 attestation headers.";
+  }
   renderGatewayCurl(
     dom.v1CurlPre,
     window.location.origin,
     state.selectedScenarioId,
     state.editorCode,
     state.editorTests,
-    state.routingMode
+    state.routingMode,
+    state.v1Protocol,
+    state.nexusConfig
   );
   renderV1Result(dom.v1ResponseWrap, dom.v1HeadersGrid, dom.v1ResponsePre, state.v1Result);
   renderNexusConfig(
@@ -189,6 +219,29 @@ function render(state) {
     dom.nexusCfgPre,
     state.nexusConfig,
     state.nexusHarness
+  );
+  renderSuiteMatrix(
+    dom.suiteTableBody,
+    dom.suiteStatusLine,
+    dom.btnRunSuite,
+    state.scenarios,
+    state.suiteResults,
+    state.suiteRunning,
+    state.suiteAggregate,
+    state.suiteStatus
+  );
+  renderRoiSimulator(
+    {
+      repairsValueEl: dom.roiRepairsValue,
+      monthlySpendEl: dom.roiMonthlySpend,
+      annualSpendEl: dom.roiAnnualSpend,
+      hoursSavedEl: dom.roiHoursSaved,
+      basisLineEl: dom.roiBasisLine
+    },
+    state.roiRepairsPerDay,
+    state.suiteAggregate,
+    state.suiteResults,
+    state.summaryMetrics
   );
 
   if (state.raceError) {
@@ -274,6 +327,7 @@ async function selectScenario(scenarioId) {
     mutationNotice: null,
     cegisRepair: null,
     winner: null,
+    attestation: null,
     summaryMetrics: null,
     selectedLaneKey: null,
     v1Result: null,
@@ -398,6 +452,7 @@ async function injectLiveFault() {
       mutationNotice: notice,
       baselineResult: embeddedResult,
       winner: null,
+      attestation: null,
       cegisRepair: null,
       summaryMetrics: null,
       selectedLaneKey: null,
@@ -466,6 +521,7 @@ async function startRace() {
     raceError: "",
     cegisRepair: null,
     winner: null,
+    attestation: null,
     summaryMetrics: null,
     selectedLaneKey: null,
     lanes: initialLanes,
@@ -634,6 +690,7 @@ async function startRace() {
         lanes: nextLanes,
         cegisRepair: repair,
         winner,
+        attestation: payload.attestation || null,
         summaryMetrics: summary,
         nexusConfig: payload.nexusConfig || state.nexusConfig,
         selectedLaneKey: preferredKey,
@@ -713,6 +770,8 @@ async function startRace() {
 
 async function testV1Gateway() {
   const state = store.getState();
+  const protocol = state.v1Protocol === "anthropic" ? "anthropic" : "openai";
+  const endpoint = protocol === "anthropic" ? "/v1/messages" : "/v1/chat/completions";
   dom.btnTestV1.disabled = true;
   dom.btnTestV1.textContent = "Testing /v1...";
 
@@ -721,14 +780,24 @@ async function testV1Gateway() {
       state.selectedScenarioId,
       dom.editorCode.value,
       dom.editorTests.value,
-      state.routingMode
+      state.routingMode,
+      protocol
     );
     const headers = { "Content-Type": "application/json" };
-    if (state.credentials.apiKey) {
+    if (protocol === "anthropic") {
+      headers["anthropic-version"] = "2023-06-01";
+      if (state.credentials.apiKey) {
+        headers["x-api-key"] = state.credentials.apiKey;
+      } else if (state.executionMode === "replay") {
+        headers["x-api-key"] = "demo-replay";
+      }
+    } else if (state.credentials.apiKey) {
       headers["Authorization"] = `Bearer ${state.credentials.apiKey}`;
+    } else if (state.executionMode === "replay") {
+      headers["Authorization"] = "Bearer demo-replay";
     }
 
-    const res = await fetch("/v1/chat/completions", {
+    const res = await fetch(endpoint, {
       method: "POST",
       headers,
       body: JSON.stringify(payload)
@@ -744,6 +813,7 @@ async function testV1Gateway() {
     store.setState({
       rightTab: "v1",
       v1Result: {
+        endpoint,
         status: res.status,
         headers: flashpointHeaders,
         body
@@ -753,6 +823,7 @@ async function testV1Gateway() {
     store.setState({
       rightTab: "v1",
       v1Result: {
+        endpoint,
         status: 0,
         headers: { error: err.message },
         body: { error: err.message }
@@ -761,6 +832,151 @@ async function testV1Gateway() {
   } finally {
     dom.btnTestV1.disabled = false;
     dom.btnTestV1.textContent = "Test /v1 gateway";
+  }
+}
+
+function downloadAttestationReceipt() {
+  const state = store.getState();
+  if (!state.attestation) return;
+  const rawId = state.attestation.scenarioId || state.selectedScenarioId || "custom";
+  const safeId = String(rawId).replace(/[^a-zA-Z0-9_-]/g, "-");
+  const filename = `flashpoint-attestation-${safeId}.json`;
+  const blob = new Blob([JSON.stringify(state.attestation, null, 2)], {
+    type: "application/json"
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function runBenchmarkSuite() {
+  const current = store.getState();
+  if (current.suiteRunning) return;
+
+  store.setState({
+    rightTab: "suite",
+    suiteRunning: true,
+    suiteResults: [],
+    suiteAggregate: null,
+    suiteStatus: "Starting 5-incident CEGIS fleet sweep..."
+  });
+
+  function upsertSuiteResult(entry) {
+    const prev = store.getState().suiteResults || [];
+    const idx = prev.findIndex((r) => r.scenarioId === entry.scenarioId);
+    if (idx === -1) return [...prev, entry];
+    const next = prev.slice();
+    next[idx] = { ...next[idx], ...entry };
+    return next;
+  }
+
+  function handleBenchmarkEvent(eventName, payload) {
+    const state = store.getState();
+    if (eventName === "suite_start") {
+      const total = payload.totalScenarios || 5;
+      store.setState({
+        suiteStatus: `Running 0/${total} incidents (${payload.executionMode || "replay"} mode, ${payload.routingMode || state.routingMode})...`
+      });
+      return;
+    }
+
+    if (eventName === "scenario_start") {
+      const nextResults = upsertSuiteResult({
+        scenarioId: payload.scenarioId,
+        title: payload.title,
+        domain: payload.domain,
+        status: "running"
+      });
+      store.setState({
+        suiteResults: nextResults,
+        suiteStatus: `Verifying ${payload.title || payload.scenarioId}...`
+      });
+      return;
+    }
+
+    if (eventName === "scenario_complete") {
+      const nextResults = upsertSuiteResult({
+        ...payload,
+        status: "complete"
+      });
+      const doneCount = nextResults.filter((r) => r.status !== "running").length;
+      const total = Math.max(
+        doneCount,
+        (state.scenarios || []).filter((s) => s.id && s.id !== "custom").length || 5
+      );
+      store.setState({
+        suiteResults: nextResults,
+        suiteStatus: `Verified ${doneCount}/${total}: ${payload.scenarioId} (${Math.round(payload.wallMs || 0)} ms)`
+      });
+      return;
+    }
+
+    if (eventName === "suite_complete") {
+      const finalResults =
+        Array.isArray(payload.results) && payload.results.length > 0
+          ? payload.results.map((r) => ({ ...r, status: "complete" }))
+          : state.suiteResults;
+      store.setState({
+        suiteRunning: false,
+        suiteResults: finalResults,
+        suiteAggregate: payload.aggregate || null,
+        suiteStatus: ""
+      });
+      return;
+    }
+
+    if (eventName === "error") {
+      store.setState({
+        suiteRunning: false,
+        suiteStatus: `Suite error: ${payload.message || payload.error || "Unknown error"}`
+      });
+    }
+  }
+
+  try {
+    const res = await fetch("/api/benchmark", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        routingMode: current.routingMode,
+        executionMode: current.executionMode,
+        credentials: current.credentials
+      })
+    });
+
+    if (!res.ok || !res.body) {
+      const text = await res.text();
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true });
+      sseBuffer = parseSseFrames(sseBuffer, handleBenchmarkEvent);
+    }
+
+    if (sseBuffer.trim()) {
+      parseSseFrames(`${sseBuffer}\n\n`, handleBenchmarkEvent);
+    }
+
+    if (store.getState().suiteRunning) {
+      store.setState({ suiteRunning: false });
+    }
+  } catch (err) {
+    store.setState({
+      suiteRunning: false,
+      suiteStatus: `Suite error: ${err.message}`
+    });
   }
 }
 
@@ -859,6 +1075,7 @@ function wireEvents() {
         lanes: state.racing ? state.lanes : createDefaultLanes(routingMode),
         cegisRepair: state.racing ? state.cegisRepair : null,
         winner: state.racing ? state.winner : null,
+        attestation: state.racing ? state.attestation : null,
         summaryMetrics: state.racing ? state.summaryMetrics : null,
         selectedLaneKey: state.racing ? state.selectedLaneKey : null,
         velocity: state.racing ? state.velocity : createInitialVelocity(),
@@ -870,6 +1087,12 @@ function wireEvents() {
         )
       });
       fetchNexusConfig(routingMode);
+    });
+  });
+
+  document.querySelectorAll('input[name="v1-protocol"]').forEach((radio) => {
+    radio.addEventListener("change", (e) => {
+      store.setState({ v1Protocol: e.target.value, v1Result: null });
     });
   });
 
@@ -923,6 +1146,7 @@ function wireEvents() {
   document.getElementById("tab-right-tap").addEventListener("click", () => store.setState({ rightTab: "tap" }));
   document.getElementById("tab-right-v1").addEventListener("click", () => store.setState({ rightTab: "v1" }));
   document.getElementById("tab-right-nexus").addEventListener("click", () => store.setState({ rightTab: "nexus" }));
+  document.getElementById("tab-right-suite").addEventListener("click", () => store.setState({ rightTab: "suite" }));
 
   dom.btnRunBaseline.addEventListener("click", runBaselineSandbox);
   dom.btnInjectFault.addEventListener("click", injectLiveFault);
@@ -962,6 +1186,8 @@ function wireEvents() {
     dom.baselineStatus.textContent = "Applied verified fix to editor. Click Run baseline to confirm green TAP pass.";
   });
 
+  dom.btnDownloadReceipt.addEventListener("click", downloadAttestationReceipt);
+
   dom.btnCopyDiff.addEventListener("click", () => {
     const patch = getSelectedPatchData(store.getState());
     copyText(patch?.unifiedDiff || "", dom.btnCopyDiff, "Copy diff");
@@ -979,6 +1205,12 @@ function wireEvents() {
 
   dom.btnCopyNexusCfg.addEventListener("click", () => {
     copyText(dom.nexusCfgPre.textContent, dom.btnCopyNexusCfg, "Copy config");
+  });
+
+  dom.btnRunSuite.addEventListener("click", runBenchmarkSuite);
+
+  dom.roiSlider.addEventListener("input", () => {
+    store.setState({ roiRepairsPerDay: Number(dom.roiSlider.value) || 250 });
   });
 
   dom.btnOpenKeyDrawer.addEventListener("click", openKeyDrawer);
@@ -1057,9 +1289,12 @@ async function boot() {
     scenariosRes.status === "fulfilled" && scenariosRes.value
       ? scenariosRes.value
       : [];
-  const scenarios = Array.isArray(rawScenarios)
+  const baseScenarios = Array.isArray(rawScenarios)
     ? rawScenarios
     : rawScenarios.scenarios || [];
+  const scenarios = baseScenarios.some((s) => s.id === "custom")
+    ? baseScenarios
+    : [...baseScenarios, CUSTOM_SCENARIO_STARTER];
 
   const defaultId =
     scenarios.find((s) => s.id === "webhook-idempotency")?.id ||
