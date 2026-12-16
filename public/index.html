@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/styles.css?v=1.2.0">
+  <link rel="stylesheet" href="/css/styles.css?v=1.3.0">
 </head>
 <body>
   <header class="topbar">
@@ -335,6 +335,12 @@
       </div>
 
       <div class="form-field">
+        <label for="input-lora-model" class="field-label">Serverless LoRA / Cyber Adapter (optional)</label>
+        <input id="input-lora-model" type="text" class="text-input" placeholder="accounts/my-org/models/cwe-repair-lora" autocomplete="off">
+        <p class="drawer-note">Optional Dec 2026 Serverless LoRA (per-token base pricing, $0 idle GPU) or Forge Cyber Access adapter.</p>
+      </div>
+
+      <div class="form-field">
         <span class="field-label">Execution mode</span>
         <div class="segmented-control segmented-full" role="radiogroup" aria-label="Execution mode">
           <label class="segment-option">
@@ -361,6 +367,6 @@
     </div>
   </aside>
 
-  <script type="module" src="/js/app.mjs?v=1.2.0"></script>
+  <script type="module" src="/js/app.mjs?v=1.3.0"></script>
 </body>
 </html>
