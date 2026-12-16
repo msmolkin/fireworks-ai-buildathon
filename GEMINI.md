@@ -2,10 +2,11 @@
 
 See [AGENTS.md](./AGENTS.md) for full repository instructions.
 
-## Git Author & Committer Identity Requirement (Action Required Before Submission)
+## Git Author & Committer Identity (Optional)
 
-- **Git committers/authors must be modified**: All commits currently in this repository use the placeholder identity `Flashpoint Swarm <swarm@flashpoint.dev>`.
-- Before publishing to a public GitHub repository or submitting to the Fireworks Ultrafast Buildathon, **rewrite the git history to modify all author and committer names and emails** (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`) to the real team member(s)' git identity, and set `git config user.name` / `git config user.email` before making new commits.
+- **Optional**: All commits currently in this repository use the placeholder identity `Flashpoint Swarm <swarm@flashpoint.dev>`. Modifying the git author and committer names/emails is **optional and not required**.
+- If you choose to rewrite history before publishing to a public GitHub repository or submitting to the Fireworks Ultrafast Buildathon, update `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL`, and set `git config user.name` / `git config user.email` before making new commits.
+- **Avoid `flashpoint.dev`**: Do not use `flashpoint.dev` as a project domain or email domain in new commits or documentation (it is not owned by this project).
 - Never commit `FIREWORKS_API_KEY`, provider keys, or temporary `smk_git_` remote tokens.
 
 ## Runtime & Verification
