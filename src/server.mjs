@@ -10,6 +10,7 @@ import {
 import { parseCandidatePayload, pingFireworksKey } from "./nexus/client.mjs";
 import { generateNexusConfigs } from "./nexus/exporter.mjs";
 import { runSpeculativeRace } from "./nexus/racer.mjs";
+import { routeIncident } from "./nexus/router.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -293,7 +294,8 @@ async function serveStaticAsset(reqPath, publicDir, res) {
     setCorsHeaders(res);
     res.writeHead(200, {
       "Content-Type": mimeType,
-      "Content-Length": content.length
+      "Content-Length": content.length,
+      "Cache-Control": "no-cache, must-revalidate"
     });
     res.end(content);
   } catch {
@@ -485,6 +487,19 @@ export function createAppServer({
           gatewayOrigin: body.gatewayOrigin || getRequestOrigin(req, port)
         });
         sendJson(res, 200, config);
+        return;
+      }
+
+      // 4b. Nexus Router Intelligence Preview
+      if (method === "POST" && pathname === "/api/nexus/route") {
+        const body = await readJsonBody(req);
+        const route = routeIncident({
+          buggyCode: body.buggyCode ?? "",
+          baselineTests: body.baselineTests ?? "",
+          stackTrace: body.stackTrace ?? "",
+          routingMode: body.routingMode || "open-weight"
+        });
+        sendJson(res, 200, route);
         return;
       }
 
