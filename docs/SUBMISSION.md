@@ -64,10 +64,9 @@ Combines open-weight Ultra-fast speed with **Fireworks Nexus Auto** (`model: "au
 
 ---
 
-## 4. Public Repositories
+## 4. Public Repository
 
-- **Primary Mirror**: `https://www.smolkin.org/git/gemini-scratch.git`
-- **Project Showcase Mirror**: `https://www.smolkin.org/git/flashpoint.git`
+- **GitHub**: `https://github.com/msmolkin/fireworks-ai-buildathon`
 
 *(Zero credentials or personal tokens are stored in any repository file.)*
 

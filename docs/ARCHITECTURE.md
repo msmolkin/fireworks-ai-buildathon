@@ -120,7 +120,6 @@ Flashpoint exposes four verification interfaces over the same `runSpeculativeRac
 
 ---
 
-## 5. Public Repositories
+## 5. Public Repository
 
-- Primary Mirror: `https://www.smolkin.org/git/gemini-scratch.git`
-- Project Showcase Mirror: `https://www.smolkin.org/git/flashpoint.git`
+- GitHub: `https://github.com/msmolkin/fireworks-ai-buildathon`

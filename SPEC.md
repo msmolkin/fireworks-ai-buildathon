@@ -196,7 +196,6 @@ Any external coding agent, SDK, or script can point either its OpenAI `baseURL` 
 
 ---
 
-## 9. Public Repositories
+## 9. Public Repository
 
-- Primary Git Mirror: `https://www.smolkin.org/git/gemini-scratch.git`
-- Project Showcase Mirror: `https://www.smolkin.org/git/flashpoint.git`
+- GitHub: `https://github.com/msmolkin/fireworks-ai-buildathon`

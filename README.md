@@ -232,10 +232,9 @@ claude mcp add flashpoint -- node ./bin/flashpoint.mjs mcp
 
 ---
 
-## Public Repositories
+## Public Repository
 
-- Primary Mirror: `https://www.smolkin.org/git/gemini-scratch.git`
-- Project Showcase Mirror: `https://www.smolkin.org/git/flashpoint.git`
+- GitHub: `https://github.com/msmolkin/fireworks-ai-buildathon`
 
 ## Documentation
 
